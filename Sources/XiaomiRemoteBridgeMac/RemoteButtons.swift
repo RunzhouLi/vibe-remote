@@ -35,24 +35,6 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    var shortLabel: String {
-        switch self {
-        case .microphone: return "语音"
-        case .power: return "电源"
-        case .up: return "上"
-        case .left: return "左"
-        case .ok: return "OK"
-        case .right: return "右"
-        case .down: return "下"
-        case .back: return "返回"
-        case .volumeUp: return "+"
-        case .home: return "主页"
-        case .volumeDown: return "−"
-        case .menu: return "菜单"
-        case .tv: return "TV"
-        }
-    }
-
     var displayName: String {
         switch self {
         case .microphone: return "语音键"
@@ -225,41 +207,28 @@ enum ButtonBinding: Codable, Equatable {
     }
 }
 
-/// Two different keys pressed together, stored in diagram order so either
-/// press order names the same chord.
-struct ButtonPair: Hashable {
-    /// Held together, these put the remote into Bluetooth pairing.
-    static let pairingCombo: Set<RemoteButton> = [.home, .menu]
-
-    let first: RemoteButton
-    let second: RemoteButton
-
-    /// `nil` for a key paired with itself, the microphone (holding it is
-    /// voice), or the pairing combo.
-    init?(_ a: RemoteButton, _ b: RemoteButton) {
-        guard a != b, a != .microphone, b != .microphone, Set([a, b]) != Self.pairingCombo else { return nil }
-        let order = RemoteButton.allCases
-        (first, second) = order.firstIndex(of: a)! < order.firstIndex(of: b)! ? (a, b) : (b, a)
-    }
-
-    func contains(_ button: RemoteButton) -> Bool {
-        first == button || second == button
-    }
-}
-
 enum KeyTrigger: Hashable {
     case tap(RemoteButton)
     case hold(RemoteButton)
     case doubleTap(RemoteButton)
-    case chord(ButtonPair)
+
+    var button: RemoteButton {
+        switch self {
+        case let .tap(button), let .hold(button), let .doubleTap(button): return button
+        }
+    }
 
     var displayName: String {
         switch self {
         case let .tap(button): return button.displayName
-        case let .hold(button): return "长按\(button.displayName)"
-        case let .doubleTap(button): return "双击\(button.displayName)"
-        case let .chord(pair): return "\(pair.first.shortLabel) + \(pair.second.shortLabel)"
+        case let .hold(button): return "长按\(Self.spaced(button.displayName))"
+        case let .doubleTap(button): return "双击\(Self.spaced(button.displayName))"
         }
+    }
+
+    /// Chinese typography puts a space before a Latin-led name: 长按 TV 键.
+    private static func spaced(_ name: String) -> String {
+        name.first?.isASCII == true ? " \(name)" : name
     }
 
     var storageKey: String {
@@ -267,23 +236,16 @@ enum KeyTrigger: Hashable {
         case let .tap(button): return "tap:\(button.rawValue)"
         case let .hold(button): return "hold:\(button.rawValue)"
         case let .doubleTap(button): return "doubleTap:\(button.rawValue)"
-        case let .chord(pair): return "chord:\(pair.first.rawValue)+\(pair.second.rawValue)"
         }
     }
 
     init?(storageKey: String) {
         let parts = storageKey.split(separator: ":", maxSplits: 1)
-        guard parts.count == 2 else { return nil }
-        let names = parts[1].split(separator: "+")
-        let buttons = names.compactMap { RemoteButton(rawValue: String($0)) }
-        guard buttons.count == names.count else { return nil }
-        switch (parts[0], buttons.count) {
-        case ("tap", 1): self = .tap(buttons[0])
-        case ("hold", 1): self = .hold(buttons[0])
-        case ("doubleTap", 1): self = .doubleTap(buttons[0])
-        case ("chord", 2):
-            guard let pair = ButtonPair(buttons[0], buttons[1]) else { return nil }
-            self = .chord(pair)
+        guard parts.count == 2, let button = RemoteButton(rawValue: String(parts[1])) else { return nil }
+        switch parts[0] {
+        case "tap": self = .tap(button)
+        case "hold": self = .hold(button)
+        case "doubleTap": self = .doubleTap(button)
         default: return nil
         }
     }
@@ -325,7 +287,7 @@ struct ButtonBindingLayers: Equatable {
             .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
             .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
             .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
-            .chord(ButtonPair(.menu, .tv)!): .preset(.toggleMicrophone),
+            .hold(.tv): .preset(.toggleMicrophone),
         ],
         appOverrides: [
             claudeDesktopBundleID: [
@@ -356,8 +318,7 @@ extension ButtonBindingLayers: Codable {
     }
 
     /// Reads the per-button layers saved before gestures existed: each binding
-    /// becomes a tap, and the defaults fill everything else, the default chord
-    /// included.
+    /// becomes a tap, and the defaults fill everything else.
     static func migrating(legacy data: Data) -> ButtonBindingLayers? {
         guard let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
         let taps = { (raw: [String: ButtonBinding]) in
@@ -372,7 +333,10 @@ extension ButtonBindingLayers: Codable {
     }
 
     private static func triggers(_ raw: [String: ButtonBinding]) -> [KeyTrigger: ButtonBinding] {
-        Dictionary(uniqueKeysWithValues: raw.compactMap { key, value in
+        // The RC003 never reports a second key while one is held, so the old
+        // Menu + TV chord could never fire; its binding moves to holding TV.
+        let migrated = raw["chord:menu+tv"].map { raw.merging(["hold:tv": $0]) { kept, _ in kept } } ?? raw
+        return Dictionary(uniqueKeysWithValues: migrated.compactMap { key, value in
             KeyTrigger(storageKey: key).map { ($0, value) }
         })
     }

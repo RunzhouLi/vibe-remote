@@ -988,7 +988,6 @@ check(
         ButtonAction.appSwitcher.displayName == "切换应用（Command-Tab）",
     "context-menu and app-switcher keep their raw values while display names are clarified"
 )
-let menuTV = ButtonPair(.menu, .tv)!
 check(
     ButtonBindingLayers.defaults.global == [
         .tap(.microphone): .hardwareFn,
@@ -1004,13 +1003,13 @@ check(
         .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
         .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
         .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
-        .chord(menuTV): .preset(.toggleMicrophone),
+        .hold(.tv): .preset(.toggleMicrophone),
     ] && ButtonBindingLayers.defaults.appOverrides == [
         "com.anthropic.claudefordesktop": [
             .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
         ],
     ],
-    "default global layer, Menu + TV microphone chord, and Claude desktop microphone ⌘D seed"
+    "default global layer, hold TV toggles the microphone, and Claude desktop microphone ⌘D seed"
 )
 let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
 let defaultLayers = ButtonBindingLayers.defaults
@@ -1019,7 +1018,7 @@ check(
         defaultLayers.binding(for: .tap(.ok), app: claudeApp) == .preset(.returnKey) &&
         defaultLayers.binding(for: .tap(.microphone), app: "com.example.Other") == .hardwareFn &&
         defaultLayers.binding(for: .tap(.microphone), app: nil) == .hardwareFn &&
-        defaultLayers.binding(for: .chord(menuTV), app: claudeApp) == .preset(.toggleMicrophone),
+        defaultLayers.binding(for: .hold(.tv), app: claudeApp) == .preset(.toggleMicrophone),
     "an app override wins only for its own app and trigger; everything else follows global"
 )
 check(
@@ -1028,29 +1027,21 @@ check(
     "a trigger absent from every layer has no binding"
 )
 let gestureLayers = ButtonBindingLayers(
-    global: [.tap(.ok): .preset(.returnKey), .hold(.ok): .preset(.escape), .chord(menuTV): .preset(.toggleMicrophone)],
+    global: [.tap(.ok): .preset(.returnKey), .hold(.ok): .preset(.escape), .hold(.tv): .preset(.toggleMicrophone)],
     appOverrides: ["com.example.Editor": [.hold(.ok): .preset(.disabled), .doubleTap(.back): .preset(.playPause)]]
 )
 check(
     gestureLayers.layer(for: "com.example.Editor") == [
         .tap(.ok): .preset(.returnKey),
-        .chord(menuTV): .preset(.toggleMicrophone),
+        .hold(.tv): .preset(.toggleMicrophone),
         .doubleTap(.back): .preset(.playPause),
     ] && gestureLayers.layer(for: nil)[.hold(.ok)] == .preset(.escape),
     "an app layer adds its gestures and a disabled override switches a global gesture off"
 )
 check(
-    ButtonPair(.tv, .menu) == menuTV && menuTV.first == .menu &&
-        ButtonPair(.ok, .ok) == nil &&
-        ButtonPair(.microphone, .ok) == nil &&
-        ButtonPair(.home, .menu) == nil && ButtonPair(.menu, .home) == nil,
-    "a chord is unordered and never pairs a key with itself, the microphone, or the pairing combo"
-)
-check(
-    [KeyTrigger.tap(.volumeUp), .hold(.ok), .doubleTap(.back), .chord(menuTV)].allSatisfy {
+    [KeyTrigger.tap(.volumeUp), .hold(.ok), .doubleTap(.back)].allSatisfy {
         KeyTrigger(storageKey: $0.storageKey) == $0
-    } && KeyTrigger(storageKey: "chord:menu+tv") == .chord(menuTV) &&
-        KeyTrigger(storageKey: "chord:home+menu") == nil &&
+    } && KeyTrigger(storageKey: "chord:menu+tv") == nil &&
         KeyTrigger(storageKey: "tap:ok+bogus") == nil &&
         KeyTrigger(storageKey: "swipe:ok") == nil &&
         KeyTrigger(storageKey: "ok") == nil,
@@ -1129,7 +1120,7 @@ do {
     settings.setBinding(.preset(.playPause), for: .doubleTap(.back), app: "com.example.Editor")
     settings.addAppLayer("com.example.Empty")
     settings.clearBinding(for: .tap(.microphone), app: claudeApp)
-    settings.clearBinding(for: .chord(menuTV), app: nil)
+    settings.clearBinding(for: .hold(.tv), app: nil)
     let reloaded = AppSettings(defaults: defaults)
     check(
         reloaded.bindingLayers == settings.bindingLayers &&
@@ -1138,10 +1129,10 @@ do {
             reloaded.binding(for: .tap(.back), app: "com.example.Editor") == .preset(.disabled) &&
             reloaded.binding(for: .doubleTap(.back), app: "com.example.Editor") == .preset(.playPause) &&
             reloaded.binding(for: .tap(.back), app: nil) == .preset(.deleteBackward) &&
-            reloaded.binding(for: .chord(menuTV), app: nil) == nil &&
+            reloaded.binding(for: .hold(.tv), app: nil) == nil &&
             reloaded.bindingLayers.appOverrides["com.example.Empty"] == [:] &&
             reloaded.bindingLayers.appOverrides[claudeApp] == [:],
-        "global edits, gestures, app overrides, empty layers, a removed chord, and a cleared seed survive a reload"
+        "global edits, gestures, app overrides, empty layers, a removed hold, and a cleared seed survive a reload"
     )
     reloaded.removeAppLayer("com.example.Editor")
     reloaded.resetBindings(app: nil)
@@ -1163,6 +1154,16 @@ do {
             reencoded == decoded,
         "stored layers drop unknown or illegal triggers and round-trip"
     )
+
+    let oldChord = try JSONDecoder().decode(ButtonBindingLayers.self, from: Data(#"""
+    {"global":{"chord:menu+tv":{"type":"preset","action":"toggleMicrophone"},"chord:menu+ok":{"type":"preset","action":"escape"}},
+     "apps":{"com.example.Editor":{"chord:menu+tv":{"type":"preset","action":"playPause"},"hold:tv":{"type":"preset","action":"escape"}}}}
+    """#.utf8))
+    check(
+        oldChord.global == [.hold(.tv): .preset(.toggleMicrophone)] &&
+            oldChord.appOverrides == ["com.example.Editor": [.hold(.tv): .preset(.escape)]],
+        "a stored Menu + TV chord decodes, moves to holding TV unless that is bound, and other chords drop"
+    )
 } catch {
     check(false, "layered bindings persist: \(error)")
 }
@@ -1182,12 +1183,12 @@ do {
         migrated.binding(for: .tap(.ok), app: nil) == .preset(.escape) &&
             migrated.binding(for: .tap(.menu), app: nil) == .preset(.contextMenu) &&
             migrated.binding(for: .tap(.back), app: nil) == .preset(.deleteBackward) &&
-            migrated.binding(for: .chord(menuTV), app: nil) == .preset(.toggleMicrophone) &&
+            migrated.binding(for: .hold(.tv), app: nil) == .preset(.toggleMicrophone) &&
             migrated.appOverrides == [
                 claudeApp: [.tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command))],
                 "com.example.Editor": [.tap(.back): .preset(.disabled)],
             ],
-        "legacy per-button layers migrate to taps, keep the Claude override, and gain the default chord"
+        "legacy per-button layers migrate to taps, keep the Claude override, and gain the default hold TV"
     )
     check(
         defaults.data(forKey: "buttonBindingLayers") == nil &&
@@ -1239,7 +1240,7 @@ do {
         .doubleTap(.back): .preset(.playPause),
         .tap(.menu): shiftTab,
         .tap(.tv): ctrlO,
-        .chord(menuTV): .preset(.toggleMicrophone),
+        .hold(.tv): .preset(.toggleMicrophone),
     ]
     let hold = KeyGestureEngine.holdThreshold
     let window = KeyGestureEngine.doubleTapWindow
@@ -1290,50 +1291,41 @@ do {
         "gestures: a single press of a key with a double tap fires its tap when the window closes"
     )
 
-    for (first, second) in [(RemoteButton.menu, RemoteButton.tv), (.tv, .menu)] {
-        engine = KeyGestureEngine()
-        let firstDown = engine.keyDown(first, at: 0) { layer }
-        let chord = engine.keyDown(second, at: 0.05) { layer }
-        check(
-            firstDown == [] &&
-                chord == [Firing(trigger: .chord(menuTV), binding: .preset(.toggleMicrophone), canRepeat: false)] &&
-                engine.keyUp(first, at: 0.2) == [] && engine.keyUp(second, at: 0.3) == [] &&
-                engine.tick(at: 5) == [] && engine.nextDeadline == nil,
-            "gestures: \(first.shortLabel) then \(second.shortLabel) fires the chord once and neither key's own tap"
-        )
-    }
     engine = KeyGestureEngine()
-    _ = engine.keyDown(.menu, at: 0) { layer }
-    let plainWhileMenuHeld = engine.keyDown(.up, at: 0.1) { layer }
     check(
-        plainWhileMenuHeld == [Firing(trigger: .tap(.up), binding: .preset(.arrowUp), canRepeat: true)] &&
-            engine.keyUp(.menu, at: 0.2) == [Firing(trigger: .tap(.menu), binding: shiftTab, canRepeat: false)],
-        "gestures: a chord member alone taps on release, and other keys stay immediate meanwhile"
+        engine.keyDown(.menu, at: 0) { layer } == [Firing(trigger: .tap(.menu), binding: shiftTab, canRepeat: true)],
+        "gestures: Menu has only a tap, so it fires at key-down like any other key"
     )
-    _ = engine.keyDown(.menu, at: 1) { layer }
-    _ = engine.keyUp(.menu, at: 1.1)
+    _ = engine.keyUp(.menu, at: 0.1)
+    let tvDown = engine.keyDown(.tv, at: 1) { layer }
+    let tvHold = engine.tick(at: 1 + hold)
     check(
-        engine.keyDown(.tv, at: 1.2) { layer } == [] &&
-            engine.keyUp(.tv, at: 1.3) == [Firing(trigger: .tap(.tv), binding: ctrlO, canRepeat: false)],
-        "gestures: a partner pressed after the first key is released is no chord"
+        tvDown == [] && tvHold == [Firing(trigger: .hold(.tv), binding: .preset(.toggleMicrophone), canRepeat: false)] &&
+            engine.keyUp(.tv, at: 2) == [],
+        "gestures: holding TV toggles the microphone and sends no tap"
+    )
+    _ = engine.keyDown(.tv, at: 3) { layer }
+    check(
+        engine.keyUp(.tv, at: 3.1) == [Firing(trigger: .tap(.tv), binding: ctrlO, canRepeat: false)],
+        "gestures: a short TV press still sends its tap on release"
     )
 
     engine = KeyGestureEngine()
     var resolutions = 0
-    _ = engine.keyDown(.menu, at: 0) {
+    _ = engine.keyDown(.tv, at: 0) {
         resolutions += 1
         return layer
     }
-    let latched = engine.keyDown(.tv, at: 0.05) {
+    let latched = engine.keyDown(.up, at: 0.05) {
         resolutions += 1
         return [:]
     }
     check(
-        resolutions == 1 && latched.map(\.trigger) == [.chord(menuTV)],
+        resolutions == 1 && latched.map(\.trigger) == [.tap(.up)],
         "gestures: the layer is resolved at the first key-down and latched for the gesture"
     )
-    _ = engine.keyUp(.menu, at: 0.1)
     _ = engine.keyUp(.tv, at: 0.1)
+    _ = engine.keyUp(.up, at: 0.1)
     let fresh = engine.keyDown(.ok, at: 1) {
         resolutions += 1
         return [.tap(.ok): escape]

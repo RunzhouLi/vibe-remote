@@ -5,7 +5,7 @@ import Foundation
 /// `nextDeadline`.
 ///
 /// A key whose only binding is a tap fires at key-down, exactly as before
-/// gestures existed. A key with a hold, a double tap, or a chord waits for
+/// gestures existed. A key with a hold or a double tap waits for
 /// enough of the gesture to tell them apart.
 struct KeyGestureEngine {
     static let holdThreshold: TimeInterval = 0.45
@@ -54,12 +54,6 @@ struct KeyGestureEngine {
         layer resolveLayer: () -> [KeyTrigger: ButtonBinding]
     ) -> [Firing] {
         if keys.isEmpty { layer = resolveLayer() }
-        for (other, state) in keys {
-            guard case .pending = state, let pair = ButtonPair(button, other), layer[.chord(pair)] != nil else { continue }
-            keys[button] = .spent
-            keys[other] = .spent
-            return fire(.chord(pair))
-        }
         switch keys[button] {
         case .awaitingSecondTap?:
             keys[button] = .spent
@@ -113,10 +107,7 @@ struct KeyGestureEngine {
     }
 
     private func isDeferred(_ button: RemoteButton) -> Bool {
-        layer[.hold(button)] != nil || layer[.doubleTap(button)] != nil || layer.keys.contains {
-            guard case let .chord(pair) = $0 else { return false }
-            return pair.contains(button)
-        }
+        layer[.hold(button)] != nil || layer[.doubleTap(button)] != nil
     }
 
     private func fire(_ trigger: KeyTrigger, canRepeat: Bool = false) -> [Firing] {

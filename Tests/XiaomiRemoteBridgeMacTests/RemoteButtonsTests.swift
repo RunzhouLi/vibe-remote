@@ -26,6 +26,17 @@ struct RemoteButtonsTests {
         }
     }
 
+    @Test func holdingTVTogglesTheMicrophoneByDefault() {
+        #expect(ButtonBindingLayers.defaults.global[.hold(.tv)] == .preset(.toggleMicrophone))
+        #expect(ButtonBindingLayers.defaults.global[.tap(.tv)] == .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)))
+    }
+
+    @Test func storedChordDecodesAndMovesToHoldingTV() throws {
+        let json = Data(#"{"global":{"chord:menu+tv":{"type":"preset","action":"toggleMicrophone"},"chord:menu+ok":{"type":"hardwareFn"}},"apps":{}}"#.utf8)
+        let decoded = try JSONDecoder().decode(ButtonBindingLayers.self, from: json)
+        #expect(decoded.global == [.hold(.tv): .preset(.toggleMicrophone)])
+    }
+
     @Test func usesVerifiedRC003UsageTable() {
         #expect(RemoteButton.usageMap == [
             0x3E: .microphone,

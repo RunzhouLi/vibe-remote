@@ -106,19 +106,17 @@ struct SetupView: View {
         case .done:
             DoneSummary(
                 variant: settings.xiaomiRemoteVariant,
-                microphoneKeys: [settings.inputToggleHotKey?.displayName, microphoneChord].compactMap { $0 }
+                microphoneKeys: [settings.inputToggleHotKey?.displayName, microphoneGesture].compactMap { $0 }
             )
         }
     }
 
-    /// The global chord that switches the microphone, when this remote has its keys.
-    private var microphoneChord: String? {
+    /// The global gesture that switches the microphone, when this remote has its key.
+    private var microphoneGesture: String? {
         let keys = settings.xiaomiRemoteVariant.mappableButtons
         return settings.bindingLayers.global.compactMap { trigger, binding -> String? in
-            guard binding == .preset(.toggleMicrophone), case let .chord(pair) = trigger,
-                  keys.contains(pair.first), keys.contains(pair.second)
-            else { return nil }
-            return KeyTrigger.chord(pair).displayName
+            guard binding == .preset(.toggleMicrophone), keys.contains(trigger.button) else { return nil }
+            return trigger.displayName
         }.sorted().first
     }
 

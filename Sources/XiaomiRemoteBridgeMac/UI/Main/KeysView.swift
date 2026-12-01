@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The clickable remote, the layer pills, the selected key's gestures and the
-/// chords.
+/// The clickable remote, the layer pills and the selected key's gestures.
 struct KeysView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
@@ -10,9 +9,6 @@ struct KeysView: View {
     @State private var recording: KeyTrigger?
     /// `nil` edits the layer for all apps.
     @State private var layerApp: String?
-    /// The keys tapped so far while adding a chord; `nil` when not adding one.
-    @State private var newChord: [RemoteButton]?
-    @State private var chordRefusal: String?
 
     init(model: BridgeAppModel) {
         self.model = model
@@ -30,18 +26,15 @@ struct KeysView: View {
                     variant: settings.xiaomiRemoteVariant,
                     width: 210,
                     visibleHeight: 0.64,
-                    highlighted: Set(newChord ?? [selected]),
+                    highlighted: [selected],
                     dimmed: layerApp == nil ? [] : Set(settings.xiaomiRemoteVariant.mappableButtons).subtracting(overriddenKeys),
                     ringed: overriddenKeys,
-                    onTap: tapKey
+                    onTap: { selected = $0 }
                 )
                 VStack(alignment: .leading, spacing: 14) {
                     layerPills
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            section(selected.displayName) { keyRows }
-                            section("组合键") { chordRows }
-                        }
+                        section(selected.displayName) { keyRows }
                     }
                     HStack {
                         Spacer()
@@ -79,24 +72,7 @@ struct KeysView: View {
     /// Keys the shown app layer changes in any gesture; none for all apps.
     private var overriddenKeys: Set<RemoteButton> {
         let overrides = layerApp.flatMap { settings.bindingLayers.appOverrides[$0] } ?? [:]
-        return Set(overrides.keys.flatMap { trigger -> [RemoteButton] in
-            switch trigger {
-            case let .tap(button), let .hold(button), let .doubleTap(button): return [button]
-            case let .chord(pair): return [pair.first, pair.second]
-            }
-        })
-    }
-
-    /// Chords in the global layer or this app's overrides, on keys this remote has.
-    private var chords: [ButtonPair] {
-        let layers = [settings.bindingLayers.global] + [layerApp.flatMap { settings.bindingLayers.appOverrides[$0] } ?? [:]]
-        let keys = settings.xiaomiRemoteVariant.mappableButtons
-        let order = { (pair: ButtonPair) in [keys.firstIndex(of: pair.first)!, keys.firstIndex(of: pair.second)!] }
-        return Set(layers.flatMap(\.keys).compactMap { trigger -> ButtonPair? in
-            guard case let .chord(pair) = trigger, keys.contains(pair.first), keys.contains(pair.second) else { return nil }
-            return pair
-        })
-        .sorted { order($0).lexicographicallyPrecedes(order($1)) }
+        return Set(overrides.keys.map(\.button))
     }
 
     private func section<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
@@ -123,51 +99,6 @@ struct KeysView: View {
         }
     }
 
-    @ViewBuilder
-    private var chordRows: some View {
-        ForEach(chords, id: \.self) { pair in
-            triggerRow(.chord(pair)) {
-                HStack(spacing: 6) {
-                    keyGlyph(pair.first.shortLabel)
-                    Text("+").foregroundColor(Palette.muted)
-                    keyGlyph(pair.second.shortLabel)
-                }
-            }
-            Divider().padding(.leading, 18)
-        }
-        if let picked = newChord {
-            HStack(spacing: 6) {
-                keyGlyph(picked.first?.shortLabel)
-                Text("+").foregroundColor(Palette.muted)
-                keyGlyph(picked.dropFirst().first?.shortLabel)
-                if let chordRefusal {
-                    Text(chordRefusal)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(Palette.broken)
-                        .padding(.leading, 6)
-                }
-                Spacer()
-                Button("取消") {
-                    newChord = nil
-                    chordRefusal = nil
-                }
-                .buttonStyle(QuietButtonStyle())
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 56)
-        } else {
-            Button { newChord = [] } label: {
-                Text("＋ 组合键")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Palette.accent)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .padding(.horizontal, 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     /// A full-width row that opens the action menu for `trigger`.
     private func triggerRow<Title: View>(_ trigger: KeyTrigger, @ViewBuilder title: () -> Title) -> some View {
         Button { PointerMenu.show(menu(for: trigger)) } label: {
@@ -188,21 +119,6 @@ struct KeysView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func keyGlyph(_ label: String?) -> some View {
-        Text(label ?? " ")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundColor(Palette.ink)
-            .padding(.horizontal, 12)
-            .frame(minWidth: 44, minHeight: 30)
-            .background(Capsule().fill(label == nil ? Palette.card : Palette.background))
-            .overlay(
-                Capsule().strokeBorder(
-                    label == nil ? Palette.accent : Palette.line,
-                    style: StrokeStyle(lineWidth: 1.5, dash: label == nil ? [4, 3] : [])
-                )
-            )
     }
 
     private func bindingLabel(_ trigger: KeyTrigger) -> Text {
@@ -245,39 +161,6 @@ struct KeysView: View {
             return
         }
         model.setBinding(.preset(.disabled), for: trigger, app: layerApp)
-    }
-
-    private func tapKey(_ button: RemoteButton) {
-        guard let picked = newChord else {
-            selected = button
-            return
-        }
-        guard let first = picked.first else {
-            guard button != .microphone else { return refuseChord("语音键不能组合") }
-            newChord = [button]
-            chordRefusal = nil
-            return
-        }
-        guard first != button else {
-            newChord = []
-            return
-        }
-        guard let pair = ButtonPair(first, button) else {
-            return refuseChord(Set([first, button]) == ButtonPair.pairingCombo ? "主页 + 菜单 是配对键" : "语音键不能组合")
-        }
-        newChord = [first, button]
-        chordRefusal = nil
-        let existed = settings.binding(for: .chord(pair), app: layerApp) != nil
-        PointerMenu.show(menu(for: .chord(pair)))
-        newChord = nil
-        if !existed, settings.binding(for: .chord(pair), app: layerApp) != nil {
-            model.play(.success)
-        }
-    }
-
-    private func refuseChord(_ reason: String) {
-        chordRefusal = reason
-        model.play(.error)
     }
 
     private var layerPills: some View {

@@ -411,8 +411,8 @@ final class HIDRemoteMonitor {
         // ordinary key/mouse/system action and start no repeat.
         guard !actionsSuppressed else { return }
 
-        // Releases go first so a key let go in the same report as its partner's
-        // press is not counted as held for a chord.
+        // Releases go first so a key let go in the same report as another
+        // key's press settles before that press is seen.
         let now = ProcessInfo.processInfo.systemUptime
         for usage in released {
             guard let button = RemoteButton.usageMap[usage] else { continue }
