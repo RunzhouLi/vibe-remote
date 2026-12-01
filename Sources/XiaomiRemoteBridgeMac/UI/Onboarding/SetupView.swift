@@ -111,23 +111,14 @@ struct SetupView: View {
     @ViewBuilder
     private var primaryButton: some View {
         switch shown {
-        case .remote where remoteMissing:
-            Button("打开蓝牙设置") { model.fix(.remote) }
-                .buttonStyle(PrimaryButtonStyle())
-        case .remote:
+        case .remote where !remoteMissing:
             Button("正在找遥控器…") {}
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(true)
-        case .listen, .inject:
-            Button("打开系统设置") {
+        case .remote, .listen, .inject, .voiceChannel:
+            Button(shown.fixTitle(voiceChannel: model.snapshot.voiceChannel)) {
                 sentToSystem = true
                 model.fix(shown)
-            }
-            .buttonStyle(PrimaryButtonStyle())
-        case .voiceChannel:
-            Button(model.snapshot.voiceChannel == .missing ? "下载声音通道" : "使用声音通道") {
-                sentToSystem = true
-                model.fix(.voiceChannel)
             }
             .buttonStyle(PrimaryButtonStyle())
         case .tryIt:

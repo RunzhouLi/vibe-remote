@@ -89,7 +89,7 @@ final class TransientHUD {
         panel.contentView = background
     }
 
-    func show(_ text: String) {
+    func show(_ text: String, seconds: TimeInterval = 1) {
         guard let screen = NSScreen.main else { return }
         label.stringValue = text
         label.sizeToFit()
@@ -108,6 +108,6 @@ final class TransientHUD {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.panel.orderOut(nil) }
         hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 }

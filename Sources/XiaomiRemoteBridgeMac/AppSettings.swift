@@ -86,7 +86,8 @@ final class AppSettings: ObservableObject {
         static let peripheralIdentifier = "peripheralIdentifier"
         static let localFnMicEnabled = "localFnMicEnabled"
         static let localMicInputUID = "localMicInputUID"
-        static let doubleClickToggleEnabled = "doubleClickToggleEnabled"
+        // A new key: the old default-on value must not carry over.
+        static let doubleClickToggleEnabled = "doubleClickPauseEnabled"
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let voiceTestPassed = "voiceTestPassed"
@@ -127,8 +128,9 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(localMicInputUID, forKey: Keys.localMicInputUID) }
     }
 
-    /// Whether the RC003 voice-key double-click toggles the bridge runtime on/off.
-    /// On by default; this only governs gesture recognition. The runtime
+    /// Whether the RC003 voice-key double-click pauses/resumes the bridge. Off
+    /// by default: an accidental double press silently paused the remote.
+    /// This only governs gesture recognition. The runtime
     /// enabled/disabled state itself is intentionally NOT persisted (the app
     /// always starts enabled), and the explicit Settings/menu button works even
     /// when this is off.
@@ -205,9 +207,7 @@ final class AppSettings: ObservableObject {
             ? true
             : defaults.bool(forKey: Keys.localFnMicEnabled)
         localMicInputUID = defaults.string(forKey: Keys.localMicInputUID) ?? ""
-        doubleClickToggleEnabled = defaults.object(forKey: Keys.doubleClickToggleEnabled) == nil
-            ? true
-            : defaults.bool(forKey: Keys.doubleClickToggleEnabled)
+        doubleClickToggleEnabled = defaults.bool(forKey: Keys.doubleClickToggleEnabled)
         launchAtLoginEnabled = defaults.object(forKey: Keys.launchAtLoginEnabled) == nil
             ? true
             : defaults.bool(forKey: Keys.launchAtLoginEnabled)

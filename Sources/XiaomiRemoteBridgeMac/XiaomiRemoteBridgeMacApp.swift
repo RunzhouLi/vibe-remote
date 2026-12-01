@@ -127,6 +127,15 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .sink { [weak self] _ in self?.refreshMenuStatus() }
             .store(in: &subscriptions)
 
+        // Every pause or resume, whatever caused it, is announced: a silent
+        // pause looks exactly like a broken remote.
+        model.$bridgeEnabled
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in self?.announceBridge(enabled: enabled) }
+            .store(in: &subscriptions)
+
         model.settings.$inputToggleHotKey
             .removeDuplicates()
             .receive(on: RunLoop.main)
@@ -214,6 +223,19 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         case .attention(let step), .broken(let step):
             model.fix(step)
         }
+    }
+
+    private func announceBridge(enabled: Bool) {
+        guard !enabled else {
+            model.play(.success)
+            hud.show("遥控器已恢复", seconds: 1.5)
+            return
+        }
+        model.play(.error)
+        hud.show(
+            model.settings.doubleClickToggleEnabled ? "遥控器已暂停 · 再按两下恢复" : "遥控器已暂停",
+            seconds: 2.5
+        )
     }
 
     @objc private func useRemoteMicrophone() {
