@@ -22,9 +22,9 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private let model = BridgeAppModel()
     private var statusItem: NSStatusItem?
     private var settingsWindowController: NSWindowController?
+    private var setupWindowController: NSWindowController?
     private var subscriptions = Set<AnyCancellable>()
     private var terminationSignalSources: [DispatchSourceSignal] = []
-    private var presentingHIDPermissionReminder = false
 
     private let connectionItem = NSMenuItem(title: "正在初始化蓝牙", action: nil, keyEquivalent: "")
     private let audioItem = NSMenuItem(title: "未选择语音输出设备", action: nil, keyEquivalent: "")
@@ -55,7 +55,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     func applicationDidBecomeActive(_ notification: Notification) {
         model.refreshLaunchAtLoginStatus()
-        model.refreshHIDPermissionReminder()
+        model.refreshPermissionGrants()
         model.refreshPrivacyPermissionState()
     }
 
@@ -176,54 +176,22 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             }
             .store(in: &subscriptions)
 
-        model.$pendingHIDPermissionReminder
-            .removeDuplicates()
+        // Reopen the guided setup whenever it becomes needed: at launch until
+        // the voice test passed, and later whenever an essential step breaks.
+        model.objectWillChange
+            .merge(with: model.settings.objectWillChange)
+            .map { _ in () }
+            .prepend(())
             .receive(on: RunLoop.main)
-            .sink { [weak self] request in
-                self?.presentHIDPermissionReminderIfNeeded(for: request)
+            .compactMap { [weak self] in
+                guard let self else { return nil }
+                return self.model.settings.selectedDeviceProfile == .xiaomiRC003 &&
+                    SetupStep.shouldOpenSetup(for: self.model.snapshot)
             }
+            .removeDuplicates()
+            .filter { $0 }
+            .sink { [weak self] _ in self?.showSetup() }
             .store(in: &subscriptions)
-    }
-
-    private func presentHIDPermissionReminderIfNeeded(for request: HIDPermissionRequest) {
-        guard request != .none, !presentingHIDPermissionReminder else { return }
-        presentingHIDPermissionReminder = true
-        showSettings()
-        guard let window = settingsWindowController?.window else {
-            presentingHIDPermissionReminder = false
-            return
-        }
-
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        switch request {
-        case .inputMonitoring:
-            alert.messageText = "按键映射需要重新开启“输入监控”"
-            alert.informativeText = "macOS 未授予输入监控。系统不允许应用自行开启此权限；请在系统设置中打开“Vibe Remote”。如果返回后仍显示同一项，不需要反复开关：完全退出并重新打开应用一次即可复检。"
-            alert.addButton(withTitle: "打开输入监控设置")
-        case .accessibility:
-            alert.messageText = "按键映射需要重新开启“辅助功能”"
-            alert.informativeText = "macOS 未授予辅助功能。系统不允许应用自行开启此权限；请在系统设置中打开“Vibe Remote”。完成后返回应用会自动重新连接按键映射。"
-            alert.addButton(withTitle: "打开辅助功能设置")
-        case .none:
-            presentingHIDPermissionReminder = false
-            return
-        }
-        alert.addButton(withTitle: "稍后")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            self.presentingHIDPermissionReminder = false
-            self.model.dismissHIDPermissionReminder()
-            guard response == .alertFirstButtonReturn else { return }
-            switch request {
-            case .inputMonitoring:
-                self.model.requestInputMonitoringPermission()
-            case .accessibility:
-                self.model.requestAccessibilityPermission()
-            case .none:
-                break
-            }
-        }
     }
 
     private func refreshMenuStatus() {
@@ -280,10 +248,39 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         window.makeKeyAndOrderFront(nil)
     }
 
+    private func showSetup() {
+        if setupWindowController == nil {
+            setupWindowController = makeWindowController(
+                SetupView(model: model) { [weak self] in
+                    self?.setupWindowController?.close()
+                },
+                size: NSSize(width: 560, height: 700),
+                resizable: false
+            )
+        }
+        setupWindowController?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
     private func makeSettingsWindowController() -> NSWindowController {
-        let hostingController = NSHostingController(
-            rootView: SettingsView(model: model)
+        let controller = makeWindowController(
+            SettingsView(model: model),
+            size: NSSize(width: 800, height: 650),
+            resizable: true
         )
+        controller.window?.minSize = NSSize(width: 800, height: 650)
+        controller.window?.setFrameAutosaveName("XiaomiRemoteBridgeSettings")
+        controller.window?.center()
+        return controller
+    }
+
+    private func makeWindowController<Content: View>(
+        _ rootView: Content,
+        size: NSSize,
+        resizable: Bool
+    ) -> NSWindowController {
+        let hostingController = NSHostingController(rootView: rootView)
         // The window owns its size. Letting NSHostingController also push the
         // SwiftUI tree's preferred/intrinsic size back into a resizable AppKit
         // window creates a two-way sizing loop on newer macOS releases:
@@ -294,32 +291,36 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             hostingController.sizingOptions = []
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 650),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: resizable
+                ? [.titled, .closable, .miniaturizable, .resizable]
+                : [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Vibe Remote"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        // The design is light-only; pin it so dark mode cannot invert the text.
+        window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = NSColor(Palette.background)
         window.contentViewController = hostingController
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 800, height: 650)
-        window.setFrameAutosaveName("XiaomiRemoteBridgeSettings")
         window.center()
         return NSWindowController(window: window)
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let closingWindow = notification.object as? NSWindow,
-              closingWindow === settingsWindowController?.window
-        else { return }
+        guard let closingWindow = notification.object as? NSWindow else { return }
 
-        // Closing Settings must also destroy its SwiftUI observation tree. Keeping
+        // Closing a window must also destroy its SwiftUI observation tree. Keeping
         // a hidden NSHostingController forever means every later model publication
         // can still schedule an off-screen layout pass; once AppKit enters a bad
         // sizing cycle, merely hiding the window does not stop the CPU spin.
         closingWindow.contentViewController = nil
-        settingsWindowController = nil
+        if closingWindow === settingsWindowController?.window { settingsWindowController = nil }
+        if closingWindow === setupWindowController?.window { setupWindowController = nil }
     }
 
     @objc private func showLog() {

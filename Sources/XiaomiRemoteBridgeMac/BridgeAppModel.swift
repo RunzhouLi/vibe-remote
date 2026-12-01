@@ -32,10 +32,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     @Published private(set) var voiceShortcutStatus = "正在准备遥控器 Fn 硬件映射"
     @Published private(set) var localMicStatus = "兼容 Mac 键盘 Fn：已关闭"
     @Published private(set) var microphonePermission: MicrophoneAuthorization = .notDetermined
-    /// Non-`.none` asks the app delegate to show an explicit setup reminder.
-    /// macOS alone can grant these TCC permissions; this app can only guide the
-    /// user to the correct system page and restart its HID pipeline afterwards.
-    @Published private(set) var pendingHIDPermissionReminder: HIDPermissionRequest = .none
     /// Runtime bridge on/off state. Defaults to enabled on every launch and is
     /// intentionally NOT persisted, so a forgotten "off" can never look like a
     /// broken device after a restart.
@@ -63,14 +59,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     private let localMicBridge = LocalMicrophoneBridge()
     private let remoteVoiceKeyMonitor = RemoteVoiceKeyMonitor()
     private var testToneGeneration = 0
-    /// Tracks a real TCC loss across the trip to System Settings. This lets us
-    /// reopen the HID manager exactly once when both grants return, instead of
-    /// restarting it every time the app merely becomes active.
-    private var hidPermissionsWereMissing = false
-    /// A privacy pane can return focus before macOS refreshes its TCC decision.
-    /// Do not repeatedly interrupt the user with the same setup alert in one
-    /// launch; the next launch always rechecks it from scratch.
-    private var suppressedHIDPermissionReminderForCurrentLaunch: HIDPermissionRequest?
     private var voiceFunctionKeyLatch = VoiceFunctionKeyLatch()
     /// Bundle ID of the frontmost app, fed only by NSWorkspace activation. It is
     /// the single app input to binding resolution.
@@ -92,6 +80,10 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         let monitor = HIDRemoteMonitor(settings: settings)
         monitor.onStatus = { [weak self] value in
             self?.hidStatus = value
+            // A runtime revocation surfaces as a status change. Re-read the
+            // grants after this call returns: a restore reopens the monitor,
+            // which must not happen from inside its own start().
+            DispatchQueue.main.async { self?.refreshPermissionGrants() }
         }
         // When custom mapping is ON this monitor already reads the RC003 device,
         // so it supplies the microphone-key edge (the standalone observer stays
@@ -747,44 +739,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         updateRemoteVoiceKeyObservation()
     }
 
-    /// Re-evaluates permissions after launch and after the user returns from
-    /// System Settings. A locally re-signed update can make macOS revoke either
-    /// grant, so never assume a previously saved choice remains usable.
-    func refreshHIDPermissionReminder() {
-        guard settings.selectedDeviceProfile == .xiaomiRC003,
-              settings.customMappingEnabled
-        else {
-            pendingHIDPermissionReminder = .none
-            hidPermissionsWereMissing = false
-            suppressedHIDPermissionReminderForCurrentLaunch = nil
-            return
-        }
-        let request = HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: settings.customMappingEnabled,
-            inputMonitoringGranted: HIDRemoteMonitor.isInputMonitoringGranted,
-            accessibilityGranted: KeyboardInjector.isAccessibilityTrusted
-        )
-        if request != .none {
-            hidPermissionsWereMissing = true
-            pendingHIDPermissionReminder = request == suppressedHIDPermissionReminderForCurrentLaunch
-                ? .none
-                : request
-        } else {
-            pendingHIDPermissionReminder = .none
-            suppressedHIDPermissionReminderForCurrentLaunch = nil
-            guard hidPermissionsWereMissing else { return }
-            hidPermissionsWereMissing = false
-            // A permission change takes effect only after the HID manager is
-            // reopened, so recover automatically when the user returns.
-            applyHIDSettings()
-        }
-    }
-
-    func dismissHIDPermissionReminder() {
-        suppressedHIDPermissionReminderForCurrentLaunch = pendingHIDPermissionReminder
-        pendingHIDPermissionReminder = .none
-    }
-
     private func requestNextHIDPermissionIfNeeded() {
         let request = HIDPermissionGate.nextPermissionRequest(
             mappingEnabled: settings.customMappingEnabled,
@@ -888,7 +842,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             // injectable until F5→Fn restoration has succeeded.
             _ = applyVoiceFunctionMapping()
             applyHIDSettings()
-            refreshHIDPermissionReminder()
+            refreshPermissionGrants()
         }
     }
 

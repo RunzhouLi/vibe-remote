@@ -36,21 +36,20 @@ if rg -q 'bottomSettingsCardHeight|BottomSettingsCardHeightKey|reportBottomCardH
 fi
 print "PASS SettingsView bottom-card layout is state-feedback free"
 
-if [ "$(rg -c 'NSImage\(contentsOf:' "$ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift")" -ne 1 ]; then
-  print -u2 "FAIL SettingsView must load bundled remote images only in RemoteImageCatalog"
+UI_DIR="$ROOT/Sources/XiaomiRemoteBridgeMac/UI"
+if [ "$(rg -c 'NSImage\(contentsOf:' "$ROOT/Sources/XiaomiRemoteBridgeMac")" != "$UI_DIR/RemotePhoto.swift:1" ]; then
+  print -u2 "FAIL bundled remote images must load only in RemoteImageCatalog"
   exit 1
 fi
-if ! rg -Fq 'RemoteImageCatalog.image(for:' \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift"; then
-  print -u2 "FAIL SettingsView does not use the process-lifetime remote image cache"
+if ! rg -Fq 'RemoteImageCatalog.image(for:' "$UI_DIR/RemotePhoto.swift"; then
+  print -u2 "FAIL RemotePhoto does not use the process-lifetime remote image cache"
   exit 1
 fi
-if ! rg -Fq 'RemoteImageCatalog.prewarm()' \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift"; then
-  print -u2 "FAIL SettingsView does not prewarm the remote image cache before body evaluation"
+if ! rg -Fq 'RemoteImageCatalog.prewarm()' "$UI_DIR/Onboarding/SetupView.swift"; then
+  print -u2 "FAIL SetupView does not prewarm the remote image cache before body evaluation"
   exit 1
 fi
-print "PASS SettingsView performs no synchronous remote-image decoding from view bodies"
+print "PASS UI performs no synchronous remote-image decoding from view bodies"
 
 SETTINGS_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift"
 if rg -Fq '启用 (settings.xiaomiRemoteVariant.shortName)' "$SETTINGS_SOURCE"; then

@@ -1,37 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Loads each bundled remote photo once for the process lifetime. SwiftUI may
-/// evaluate a view body many times during AppKit layout; doing synchronous
-/// ImageIO work from that body can turn an otherwise idle settings window into
-/// a continuous layout/render loop.
-private enum RemoteImageCatalog {
-    private static let rc003Pro = load(.rc003Pro)
-    private static let arn9 = load(.arn9)
-
-    static func image(for variant: XiaomiRemoteVariant) -> NSImage? {
-        switch variant {
-        case .rc003Pro: return rc003Pro
-        case .arn9: return arn9
-        }
-    }
-
-    /// Forces the two tiny bundled images to decode before SwiftUI evaluates a
-    /// view body. This keeps even the one-time ImageIO cost out of layout.
-    static func prewarm() {
-        _ = rc003Pro
-        _ = arn9
-    }
-
-    private static func load(_ variant: XiaomiRemoteVariant) -> NSImage? {
-        guard let url = Bundle.main.url(
-            forResource: variant.imageResourceName,
-            withExtension: "png"
-        ) else { return nil }
-        return NSImage(contentsOf: url)
-    }
-}
-
 private enum DeviceWorkspaceSelection: String, CaseIterable, Identifiable {
     case xiaomiRC003Pro
     case xiaomiARN9

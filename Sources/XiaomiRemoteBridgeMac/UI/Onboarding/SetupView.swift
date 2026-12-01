@@ -1,0 +1,275 @@
+import SwiftUI
+
+/// One step per screen. The shown step follows `SetupStep.next(from:)`: it
+/// skips what is already done and advances by itself, with a check and a
+/// sound, the moment the current step's condition becomes true.
+struct SetupView: View {
+    @ObservedObject var model: BridgeAppModel
+    @ObservedObject var settings: AppSettings
+    let onFinish: () -> Void
+
+    @State private var shown: SetupStep
+    @State private var celebrating = false
+    @State private var stepStartedAt = Date()
+    @State private var now = Date()
+    @State private var sentToSystem = false
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    init(model: BridgeAppModel, onFinish: @escaping () -> Void) {
+        RemoteImageCatalog.prewarm()
+        self.model = model
+        settings = model.settings
+        self.onFinish = onFinish
+        _shown = State(initialValue: SetupStep.next(from: model.snapshot) ?? .done)
+    }
+
+    private var target: SetupStep { SetupStep.next(from: model.snapshot) ?? .done }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SegmentedProgressBar(count: SetupStep.allCases.count, filled: shown.rawValue)
+            Spacer(minLength: 24)
+            ZStack {
+                stepBody
+                    .opacity(celebrating ? 0.15 : 1)
+                if celebrating {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 120, weight: .bold))
+                        .foregroundColor(Palette.ok)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            Spacer(minLength: 24)
+            primaryButton
+        }
+        .padding(32)
+        .frame(width: 560, height: 700)
+        .background(Palette.background)
+        .onChange(of: target) { advance(to: $0) }
+        .onChange(of: model.snapshot.voiceChannel) { _ in adoptVoiceChannelIfShown() }
+        .onAppear(perform: adoptVoiceChannelIfShown)
+        .onReceive(ticker) { date in
+            now = date
+            model.refreshPermissionGrants()
+        }
+    }
+
+    @ViewBuilder
+    private var stepBody: some View {
+        switch shown {
+        case .remote:
+            StepLayout(title: remoteMissing ? "同时按住 主页 + 菜单" : "连接遥控器") {
+                RemotePhoto(
+                    variant: settings.xiaomiRemoteVariant,
+                    width: 220,
+                    visibleHeight: 0.66,
+                    highlighted: remoteMissing ? [.home, .menu] : []
+                )
+            }
+        case .listen:
+            StepLayout(
+                title: "让 Vibe Remote 听到遥控器按键",
+                hint: sentToSystem ? "在列表里打开 Vibe Remote" : nil
+            ) {
+                StepSymbol(name: "dot.radiowaves.left.and.right")
+            }
+        case .inject:
+            StepLayout(
+                title: "让 Vibe Remote 替你按键",
+                hint: sentToSystem ? "在列表里打开 Vibe Remote" : nil
+            ) {
+                StepSymbol(name: "hand.point.up.left.fill")
+            }
+        case .voiceChannel:
+            StepLayout(
+                title: model.snapshot.voiceChannel == .missing ? "安装声音通道" : "声音通道",
+                hint: sentToSystem && model.snapshot.voiceChannel == .missing ? "装好后回到这里" : nil
+            ) {
+                StepSymbol(name: "waveform")
+            }
+        case .tryIt:
+            StepLayout(title: "按住遥控器上的 🎤\n说一句话") {
+                VStack(spacing: 28) {
+                    RemotePhoto(
+                        variant: settings.xiaomiRemoteVariant,
+                        width: 200,
+                        visibleHeight: 0.2,
+                        highlighted: [.microphone],
+                        highlightColor: model.isStreaming ? Palette.ok : Palette.accent
+                    )
+                    LevelMeter(level: model.audioPathSnapshot.decoded.meterValue)
+                }
+            }
+        case .done:
+            DoneSummary(
+                variant: settings.xiaomiRemoteVariant,
+                hotKey: settings.inputToggleHotKey?.displayName
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var primaryButton: some View {
+        switch shown {
+        case .remote where remoteMissing:
+            Button("打开蓝牙设置") { model.fix(.remote) }
+                .buttonStyle(PrimaryButtonStyle())
+        case .remote:
+            Button("正在找遥控器…") {}
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(true)
+        case .listen, .inject:
+            Button("打开系统设置") {
+                sentToSystem = true
+                model.fix(shown)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        case .voiceChannel:
+            Button(model.snapshot.voiceChannel == .missing ? "下载声音通道" : "使用声音通道") {
+                sentToSystem = true
+                model.fix(.voiceChannel)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        case .tryIt:
+            Button(model.isStreaming ? "正在听…" : "等你说话") {}
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(true)
+        case .done:
+            Button("开始使用", action: onFinish)
+                .buttonStyle(PrimaryButtonStyle(color: Palette.ok))
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    /// The remote is reported missing after a few quiet seconds, or at once
+    /// when Bluetooth itself is off or refused.
+    private var remoteMissing: Bool {
+        switch model.bluetoothState {
+        case .bluetoothUnavailable, .failed: return true
+        default: return now.timeIntervalSince(stepStartedAt) > 8
+        }
+    }
+
+    private func advance(to next: SetupStep) {
+        guard next != shown else { return }
+        guard next > shown else {
+            model.play(.error)
+            show(next)
+            return
+        }
+        model.play(.success)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { celebrating = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            withAnimation(.easeOut(duration: 0.2)) { celebrating = false }
+            show(target)
+        }
+    }
+
+    private func show(_ step: SetupStep) {
+        shown = step
+        stepStartedAt = Date()
+        sentToSystem = false
+        adoptVoiceChannelIfShown()
+    }
+
+    /// Once the voice channel exists it is selected without asking.
+    private func adoptVoiceChannelIfShown() {
+        guard shown == .voiceChannel, model.snapshot.voiceChannel == .available else { return }
+        model.useVoiceChannel()
+    }
+}
+
+private struct StepLayout<Illustration: View>: View {
+    let title: String
+    var hint: String?
+    @ViewBuilder let illustration: () -> Illustration
+
+    var body: some View {
+        VStack(spacing: 28) {
+            illustration()
+            Text(title)
+                .font(.system(size: 28, weight: .bold))
+                .foregroundColor(Palette.ink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let hint {
+                Text(hint)
+                    .font(.system(size: 17))
+                    .foregroundColor(Palette.muted)
+            }
+        }
+    }
+}
+
+private struct StepSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 64, weight: .semibold))
+            .foregroundColor(Palette.accent)
+            .frame(width: 150, height: 150)
+            .background(Circle().fill(Palette.accent.opacity(0.10)))
+    }
+}
+
+/// Twelve bars lit by the remote's decoded speech level.
+struct LevelMeter: View {
+    let level: Double
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            ForEach(0..<12, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Double(index) < level * 12 ? Palette.ok : Palette.line)
+                    .frame(width: 18, height: 18 + CGFloat(index) * 4)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: level)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("音量"))
+        .accessibilityValue(Text("\(Int(level * 100))%"))
+    }
+}
+
+private struct DoneSummary: View {
+    let variant: XiaomiRemoteVariant
+    let hotKey: String?
+
+    var body: some View {
+        VStack(spacing: 28) {
+            Text("好了")
+                .font(.system(size: 34, weight: .bold))
+                .foregroundColor(Palette.ink)
+            HStack(alignment: .center, spacing: 28) {
+                RemotePhoto(
+                    variant: variant,
+                    width: 180,
+                    visibleHeight: 0.42,
+                    highlighted: [.microphone, .power],
+                    highlightColor: Palette.ok
+                )
+                VStack(alignment: .leading, spacing: 22) {
+                    tip(Image(systemName: "mic.fill"), "按住说话")
+                    tip(Image(systemName: "power"), "停下 Claude")
+                    if let hotKey {
+                        tip(Text(hotKey), "切换麦克风")
+                    }
+                }
+            }
+        }
+    }
+
+    private func tip<Key: View>(_ key: Key, _ text: String) -> some View {
+        HStack(spacing: 14) {
+            key
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Palette.ok)
+                .frame(width: 72, height: 40)
+                .background(Capsule().fill(Palette.ok.opacity(0.12)))
+            Text(text)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundColor(Palette.ink)
+        }
+    }
+}
