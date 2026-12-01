@@ -52,7 +52,6 @@ struct SettingsView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
     @ObservedObject var launchAtLogin: LaunchAtLoginManager
-    @ObservedObject var updateController: AppUpdateController
     @State private var selectedRemoteButton: RemoteButton = .ok
     @State private var recordingRemoteButton: RemoteButton?
     @State private var bridgeHelpPresented = false
@@ -65,12 +64,17 @@ struct SettingsView: View {
     // layout → state update → layout feedback path in AppKit.
     private static let bottomSettingsCardCollapsedMinHeight: CGFloat = 176
 
-    init(model: BridgeAppModel, updateController: AppUpdateController) {
+    private static let versionText: String = {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
+        return "\(version)（\(build)）"
+    }()
+
+    init(model: BridgeAppModel) {
         RemoteImageCatalog.prewarm()
         self.model = model
         settings = model.settings
         launchAtLogin = model.launchAtLoginManager
-        self.updateController = updateController
     }
 
     var body: some View {
@@ -389,18 +393,7 @@ struct SettingsView: View {
                 .font(.footnote)
                 .foregroundColor(.secondary)
             Divider()
-            statusRow("当前版本", value: updateController.currentVersionText)
-            Toggle("自动检查更新", isOn: Binding(
-                get: { updateController.automaticallyChecksForUpdates },
-                set: { updateController.setAutomaticallyChecksForUpdates($0) }
-            ))
-            Button("检查更新…") {
-                updateController.checkForUpdates()
-            }
-            .disabled(!updateController.canCheckForUpdates)
-            Text("每天最多检查一次。发现新版本后由你确认安装，不会静默更新，也不发送系统画像或使用数据。")
-                .font(.footnote)
-                .foregroundColor(.secondary)
+            statusRow("当前版本", value: Self.versionText)
         }
     }
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="${0:A:h:h}"
 OUTPUT_DIR="$ROOT/dist"
-DISPLAY_NAME="小米遥控器桥接"
+DISPLAY_NAME="Vibe Remote"
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$ROOT/Resources/Info.plist")"
 DMG="$OUTPUT_DIR/$DISPLAY_NAME-$VERSION.dmg"
 PROFILE_NAME="${OVB_NOTARY_KEYCHAIN_PROFILE:-}"

@@ -1,3 +1,7 @@
+# Vibe Remote
+
+> Vibe Remote 是 [Open Voice Bridge](https://github.com/nijez/open-voice-bridge)（GPL-3.0-only）的个人分叉，面向用小米 RC003 遥控器驱动 Claude Code：按应用分层的按键映射、把遥控器语音设为系统默认输入，以及切换默认输入的全局快捷键。分叉移除了上游的 Sparkle 自动更新，应用标识改为 `io.github.runzhouli.VibeRemote`。以下为上游说明；GPL 许可证与上游版权声明原样保留。
+
 # Open Voice Bridge · 开放语音桥
 
 Open Voice Bridge 是一个面向无线麦克风、语音遥控器和其他语音/按键外设的跨设备、跨传输、跨平台桥接框架。
@@ -36,7 +40,7 @@ Profile 只记录可核对的事实与状态，不是驱动。只有代码、自
 
 ## 第一个适配器：Xiaomi RC003 for macOS
 
-现有 `XiaomiRemoteBridgeMac` target、应用显示名和 Bundle ID 暂时保留，避免总项目改名导致已安装用户重新授予蓝牙、输入监控和辅助功能权限。当前版本为 v0.4.0，包含 Mac 物理 Fn 麦克风兼容、真正鼠标右键、语音键双击暂停/恢复、所有实体键的自定义快捷键录制、Developer ID 正式签名与 Apple 公证发行链，以及基于 Sparkle 2 的应用内更新。更新包同时使用 EdDSA 与 Developer ID 校验；发现新版本后由用户确认安装，不静默安装，也不发送系统画像。
+现有 `XiaomiRemoteBridgeMac` target、应用显示名和 Bundle ID 暂时保留，避免总项目改名导致已安装用户重新授予蓝牙、输入监控和辅助功能权限。当前版本为 v0.4.0，包含 Mac 物理 Fn 麦克风兼容、真正鼠标右键、语音键双击暂停/恢复、所有实体键的自定义快捷键录制、Developer ID 正式签名与 Apple 公证发行链。
 
 当前功能：
 
@@ -235,18 +239,14 @@ RC003 的语音是通过 ATVV 把**遥控器**麦克风写入 BlackHole 的；�
 ./scripts/store-notary-credentials.sh "OpenVoiceBridge Notary"
 OVB_CODESIGN_IDENTITY='Developer ID Application: <name> (<team-id>)' \
   ./scripts/build-app.sh --universal --release-sign
-./scripts/notarize-update-app.sh \
-  --keychain-profile "OpenVoiceBridge Notary"
 OVB_CODESIGN_IDENTITY='Developer ID Application: <name> (<team-id>)' \
   ./scripts/build-dmg.sh --release-sign --use-existing-app
 ./scripts/notarize-dmg.sh \
   --keychain-profile "OpenVoiceBridge Notary" \
-  "dist/小米遥控器桥接-<version>.dmg"
+  "dist/Vibe Remote-<version>.dmg"
 ```
 
 `store-notary-credentials.sh` 会交互式请求 Apple Account、Team ID 和 App 专用密码；密码只进入 macOS 钥匙串，不应写进脚本、环境变量、命令历史或仓库。
-
-Sparkle 的私有 EdDSA 更新密钥同样只保存在维护者登录钥匙串中，仓库只保存公开验证密钥。`prepare-sparkle-tools.sh` 只下载官方 2.9.2 工具包并验证固定 SHA-256；`notarize-update-app.sh` 在应用公证后生成更新 ZIP 和签名 appcast。修改已签名的 ZIP、发布说明或 appcast 后必须重新生成，不能手工补签。
 
 当前 macOS 11 部署目标已完成双架构编译与打包校验，但尚未在真实 macOS 11 机器上运行验收。
 

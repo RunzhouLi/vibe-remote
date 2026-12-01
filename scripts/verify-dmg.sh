@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="${0:A:h:h}"
 OUTPUT_DIR="$ROOT/dist"
-DISPLAY_NAME="小米遥控器桥接"
+DISPLAY_NAME="Vibe Remote"
 EXPECTED_RELEASE_TEAM_ID="T486HD59BP"
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$ROOT/Resources/Info.plist")"
 BUILD="$(plutil -extract CFBundleVersion raw -o - "$ROOT/Resources/Info.plist")"
@@ -38,7 +38,7 @@ if [[ -z "$DMG" ]]; then
   fi
 fi
 CHECKSUM="$DMG.sha256"
-SOURCE_ROOT="open-voice-bridge-$VERSION-source"
+SOURCE_ROOT="vibe-remote-$VERSION-source"
 SOURCE_ARCHIVE="$DISPLAY_NAME-$VERSION-对应源码.zip"
 VERIFY_ROOT="$(mktemp -d /private/tmp/xrbm-dmg-verify.XXXXXX)"
 MOUNT_POINT="$VERIFY_ROOT/mount"
@@ -146,9 +146,7 @@ for required in \
   "$SOURCE_ROOT/Tests/SelfTest/main.swift" \
   "$SOURCE_ROOT/scripts/build-dmg.sh" \
   "$SOURCE_ROOT/Resources/XiaomiRemoteBridgeMac.entitlements" \
-  "$SOURCE_ROOT/Resources/Sparkle-LICENSE.txt" \
   "$SOURCE_ROOT/Resources/RC003-remote-photo.png" \
-  "$SOURCE_ROOT/Vendor/Sparkle.xcframework/Info.plist" \
   "$SOURCE_ROOT/device-profiles/xiaomi-rc003.json" \
   "$SOURCE_ROOT/device-profiles/dji-mic-2.json" \
   "$SOURCE_ROOT/specs/device-profile.schema.json" \
@@ -165,26 +163,6 @@ if rg -q '(^|/)(\.build|dist|logs?|\.DS_Store)(/|$)|(^|/)__MACOSX(/|$)' "$ZIP_LI
 fi
 
 unzip -qq "$SOURCE_ZIP" -d "$SOURCE_EXTRACT"
-if [[ "$REQUIRE_DEVELOPER_ID" -eq 1 ]]; then
-  SOURCE_SPARKLE_FRAMEWORK="$SOURCE_EXTRACT/$SOURCE_ROOT/Vendor/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
-  SOURCE_SPARKLE_VERSION_DIR="$SOURCE_SPARKLE_FRAMEWORK/Versions/B"
-  for component in \
-    "$SOURCE_SPARKLE_VERSION_DIR/XPCServices/Installer.xpc" \
-    "$SOURCE_SPARKLE_VERSION_DIR/XPCServices/Downloader.xpc" \
-    "$SOURCE_SPARKLE_VERSION_DIR/Autoupdate" \
-    "$SOURCE_SPARKLE_VERSION_DIR/Updater.app" \
-    "$SOURCE_SPARKLE_FRAMEWORK"; do
-    codesign --verify --strict "$component"
-    COMPONENT_DETAILS="$(codesign -dv --verbose=4 "$component" 2>&1)"
-    if ! rg -q '^Authority=Developer ID Application:' <<<"$COMPONENT_DETAILS" || \
-       ! rg -q '^Timestamp=' <<<"$COMPONENT_DETAILS" || \
-       ! rg -q '^CodeDirectory .*flags=.*\(runtime\)' <<<"$COMPONENT_DETAILS" || \
-       [[ "$(print -r -- "$COMPONENT_DETAILS" | sed -n 's/^TeamIdentifier=//p' | head -n 1)" != "$EXPECTED_RELEASE_TEAM_ID" ]]; then
-      print -u2 "source archive Sparkle component is not release-signed: $component"
-      exit 1
-    fi
-  done
-fi
 if rg -a -q '/Users/[^/[:space:]]+|/tmp/remote-bridge|AA:BB:CC:DD:EE:FF' \
   "$SOURCE_EXTRACT/$SOURCE_ROOT/Sources" \
   "$SOURCE_EXTRACT/$SOURCE_ROOT/Tests" \

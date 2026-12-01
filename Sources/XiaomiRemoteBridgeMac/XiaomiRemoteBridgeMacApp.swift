@@ -20,7 +20,6 @@ enum XiaomiRemoteBridgeMacApp {
 @MainActor
 private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = BridgeAppModel()
-    private let updateController = AppUpdateController()
     private var statusItem: NSStatusItem?
     private var settingsWindowController: NSWindowController?
     private var subscriptions = Set<AnyCancellable>()
@@ -40,7 +39,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         observeModel()
         model.reconcileLaunchAtLogin()
         model.startIfNeeded()
-        updateController.start()
         refreshMenuStatus()
     }
 
@@ -87,7 +85,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         // squareLength keeps the menu-bar footprint as small as macOS allows.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.toolTip = "Open Voice Bridge"
+            button.toolTip = "Vibe Remote"
             if let image = NSImage(
                 systemSymbolName: "dot.radiowaves.left.and.right",
                 accessibilityDescription: "小米遥控器"
@@ -117,7 +115,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         menu.addItem(.separator())
         menu.addItem(bridgeToggleItem)
         menu.addItem(reconnectItem)
-        menu.addItem(updateController.makeCheckForUpdatesMenuItem())
         menu.addItem(menuItem("打开设置…", action: #selector(showSettings)))
         menu.addItem(menuItem("显示日志", action: #selector(showLog)))
         menu.addItem(.separator())
@@ -184,11 +181,11 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         switch request {
         case .inputMonitoring:
             alert.messageText = "按键映射需要重新开启“输入监控”"
-            alert.informativeText = "macOS 未授予输入监控。系统不允许应用自行开启此权限；请在系统设置中打开“小米遥控器桥接”。如果返回后仍显示同一项，不需要反复开关：完全退出并重新打开应用一次即可复检。"
+            alert.informativeText = "macOS 未授予输入监控。系统不允许应用自行开启此权限；请在系统设置中打开“Vibe Remote”。如果返回后仍显示同一项，不需要反复开关：完全退出并重新打开应用一次即可复检。"
             alert.addButton(withTitle: "打开输入监控设置")
         case .accessibility:
             alert.messageText = "按键映射需要重新开启“辅助功能”"
-            alert.informativeText = "macOS 未授予辅助功能。系统不允许应用自行开启此权限；请在系统设置中打开“小米遥控器桥接”。完成后返回应用会自动重新连接按键映射。"
+            alert.informativeText = "macOS 未授予辅助功能。系统不允许应用自行开启此权限；请在系统设置中打开“Vibe Remote”。完成后返回应用会自动重新连接按键映射。"
             alert.addButton(withTitle: "打开辅助功能设置")
         case .none:
             presentingHIDPermissionReminder = false
@@ -263,7 +260,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     private func makeSettingsWindowController() -> NSWindowController {
         let hostingController = NSHostingController(
-            rootView: SettingsView(model: model, updateController: updateController)
+            rootView: SettingsView(model: model)
         )
         // The window owns its size. Letting NSHostingController also push the
         // SwiftUI tree's preferred/intrinsic size back into a resizable AppKit
@@ -280,7 +277,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             backing: .buffered,
             defer: false
         )
-        window.title = "Open Voice Bridge"
+        window.title = "Vibe Remote"
         window.contentViewController = hostingController
         window.delegate = self
         window.isReleasedWhenClosed = false

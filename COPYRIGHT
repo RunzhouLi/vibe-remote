@@ -1,3 +1,12 @@
+Vibe Remote
+Copyright (C) 2026 Vibe Remote contributors
+
+Vibe Remote is a modified version of Open Voice Bridge
+(https://github.com/nijez/open-voice-bridge), forked at revision
+1796b14. Changes include removal of the Sparkle updater, a new application
+identity, per-application key binding layers, and system default input
+handling. The modified work is distributed under GPL-3.0-only.
+
 Open Voice Bridge
 Copyright (C) 2026 Open Voice Bridge contributors
 

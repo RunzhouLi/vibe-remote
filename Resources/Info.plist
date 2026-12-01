@@ -5,17 +5,17 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>小米遥控器桥接</string>
+    <string>Vibe Remote</string>
     <key>CFBundleExecutable</key>
     <string>XiaomiRemoteBridgeMac</string>
     <key>CFBundleIdentifier</key>
-    <string>com.kingwell.XiaomiRemoteBridgeMac</string>
+    <string>io.github.runzhouli.VibeRemote</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleIconFile</key>
     <string>OpenVoiceBridge.icns</string>
     <key>CFBundleName</key>
-    <string>XiaomiRemoteBridgeMac</string>
+    <string>Vibe Remote</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -34,23 +34,5 @@
     <string>GPL-3.0-only</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
-    <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/nijez/open-voice-bridge/main/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>gtTlOWJuW/zsBtP27uWp48WdHtdztj33zVGNdvJo40I=</string>
-    <key>SUEnableAutomaticChecks</key>
-    <true/>
-    <key>SUScheduledCheckInterval</key>
-    <integer>86400</integer>
-    <key>SUAutomaticallyUpdate</key>
-    <false/>
-    <key>SUAllowsAutomaticUpdates</key>
-    <false/>
-    <key>SUEnableSystemProfiling</key>
-    <false/>
-    <key>SURequireSignedFeed</key>
-    <true/>
-    <key>SUVerifyUpdateBeforeExtraction</key>
-    <true/>
 </dict>
 </plist>

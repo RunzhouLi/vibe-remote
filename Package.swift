@@ -11,22 +11,9 @@ let package = Package(
         )
     ],
     targets: [
-        .binaryTarget(
-            name: "Sparkle",
-            path: "Vendor/Sparkle.xcframework"
-        ),
         .executableTarget(
             name: "XiaomiRemoteBridgeMac",
-            dependencies: [
-                "Sparkle"
-            ],
-            path: "Sources/XiaomiRemoteBridgeMac",
-            linkerSettings: [
-                .unsafeFlags([
-                    "-Xlinker", "-rpath",
-                    "-Xlinker", "@executable_path/../Frameworks"
-                ])
-            ]
+            path: "Sources/XiaomiRemoteBridgeMac"
         ),
         .testTarget(
             name: "XiaomiRemoteBridgeMacTests",
