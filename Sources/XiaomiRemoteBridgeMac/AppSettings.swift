@@ -88,6 +88,7 @@ final class AppSettings: ObservableObject {
         static let localMicInputUID = "localMicInputUID"
         static let doubleClickToggleEnabled = "doubleClickToggleEnabled"
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
+        static let soundEffectsEnabled = "soundEffectsEnabled"
     }
 
     private let defaults: UserDefaults
@@ -138,6 +139,10 @@ final class AppSettings: ObservableObject {
     /// a restart; the platform manager reports whether the OS accepted it.
     @Published var launchAtLoginEnabled: Bool {
         didSet { defaults.set(launchAtLoginEnabled, forKey: Keys.launchAtLoginEnabled) }
+    }
+
+    @Published var soundEffectsEnabled: Bool {
+        didSet { defaults.set(soundEffectsEnabled, forKey: Keys.soundEffectsEnabled) }
     }
 
     /// Keep the voice device (the selected voice output's loopback input) as the
@@ -200,6 +205,9 @@ final class AppSettings: ObservableObject {
         launchAtLoginEnabled = defaults.object(forKey: Keys.launchAtLoginEnabled) == nil
             ? true
             : defaults.bool(forKey: Keys.launchAtLoginEnabled)
+        soundEffectsEnabled = defaults.object(forKey: Keys.soundEffectsEnabled) == nil
+            ? true
+            : defaults.bool(forKey: Keys.soundEffectsEnabled)
         voiceDeviceIsSystemInput = defaults.object(forKey: Keys.voiceDeviceIsSystemInput) == nil
             ? true
             : defaults.bool(forKey: Keys.voiceDeviceIsSystemInput)

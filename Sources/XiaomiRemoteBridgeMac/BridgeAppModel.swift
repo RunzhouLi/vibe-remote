@@ -130,6 +130,11 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         }
     }
 
+    func play(_ sound: FeedbackSound) {
+        guard settings.soundEffectsEnabled else { return }
+        sound.play()
+    }
+
     func reconcileLaunchAtLogin() {
         launchAtLoginManager.apply(desiredEnabled: settings.launchAtLoginEnabled)
     }
