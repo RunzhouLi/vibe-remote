@@ -24,7 +24,8 @@ enum KeyboardInjector {
         guard isAccessibilityTrusted else { return false }
 
         switch action {
-        case .disabled:
+        // HIDRemoteMonitor hands the microphone switch to the app; it is never a keystroke.
+        case .disabled, .toggleMicrophone:
             return true
         case .escape:
             postKey(code: 53)

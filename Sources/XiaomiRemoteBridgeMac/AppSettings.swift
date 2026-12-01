@@ -79,7 +79,9 @@ final class AppSettings: ObservableObject {
         static let gainDB = "gainDB"
         static let selectedAudioDeviceUID = "selectedAudioDeviceUID"
         static let customMappingEnabled = "customMappingEnabled"
-        static let buttonBindingLayers = "buttonBindingLayers"
+        /// Per-button layers from before gestures; migrated once, then removed.
+        static let legacyButtonBindingLayers = "buttonBindingLayers"
+        static let keyTriggerLayers = "keyTriggerLayers"
         static let voiceDeviceIsSystemInput = "voiceDeviceIsSystemInput"
         static let fallbackInputUID = "fallbackInputUID"
         static let inputToggleHotKey = "inputToggleHotKey"
@@ -174,7 +176,7 @@ final class AppSettings: ObservableObject {
     @Published private(set) var bindingLayers: ButtonBindingLayers {
         didSet {
             guard let data = try? JSONEncoder().encode(bindingLayers) else { return }
-            defaults.set(data, forKey: Keys.buttonBindingLayers)
+            defaults.set(data, forKey: Keys.keyTriggerLayers)
         }
     }
 
@@ -222,26 +224,37 @@ final class AppSettings: ObservableObject {
         inputToggleHotKey = defaults.data(forKey: Keys.inputToggleHotKey)
             .map { try? JSONDecoder().decode(KeyChord?.self, from: $0) }
             ?? Self.defaultInputToggleHotKey
-        bindingLayers = defaults.data(forKey: Keys.buttonBindingLayers)
+        let legacyLayers = defaults.data(forKey: Keys.legacyButtonBindingLayers)
+        bindingLayers = defaults.data(forKey: Keys.keyTriggerLayers)
             .flatMap { try? JSONDecoder().decode(ButtonBindingLayers.self, from: $0) }
+            ?? legacyLayers.flatMap(ButtonBindingLayers.migrating)
             ?? .defaults
+        if legacyLayers != nil {
+            defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
+            defaults.removeObject(forKey: Keys.legacyButtonBindingLayers)
+        }
     }
 
-    func binding(for button: RemoteButton, app bundleID: String?) -> ButtonBinding {
-        bindingLayers.binding(for: button, app: bundleID)
+    func binding(for trigger: KeyTrigger, app bundleID: String?) -> ButtonBinding? {
+        bindingLayers.binding(for: trigger, app: bundleID)
     }
 
     /// `app == nil` edits the global layer.
-    func setBinding(_ binding: ButtonBinding, for button: RemoteButton, app bundleID: String?) {
+    func setBinding(_ binding: ButtonBinding, for trigger: KeyTrigger, app bundleID: String?) {
         guard let bundleID else {
-            bindingLayers.global[button] = binding
+            bindingLayers.global[trigger] = binding
             return
         }
-        bindingLayers.appOverrides[bundleID, default: [:]][button] = binding
+        bindingLayers.appOverrides[bundleID, default: [:]][trigger] = binding
     }
 
-    func clearOverride(for button: RemoteButton, app bundleID: String) {
-        bindingLayers.appOverrides[bundleID]?[button] = nil
+    /// Removes a global binding, or makes an app layer follow the global one again.
+    func clearBinding(for trigger: KeyTrigger, app bundleID: String?) {
+        guard let bundleID else {
+            bindingLayers.global[trigger] = nil
+            return
+        }
+        bindingLayers.appOverrides[bundleID]?[trigger] = nil
     }
 
     func addAppLayer(_ bundleID: String) {

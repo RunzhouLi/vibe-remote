@@ -109,7 +109,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             guard let self else { return .preset(.disabled) }
             return button == .microphone
                 ? self.appliedVoiceBinding
-                : self.settings.binding(for: button, app: self.frontmostBundleID)
+                : self.settings.binding(for: .tap(button), app: self.frontmostBundleID) ?? .preset(.disabled)
         }
         return monitor
     }()
@@ -963,7 +963,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// custom mapping off the device keeps the hardware Fn mapping.
     private var desiredVoiceBinding: ButtonBinding {
         settings.customMappingEnabled
-            ? settings.binding(for: .microphone, app: frontmostBundleID)
+            ? settings.binding(for: .tap(.microphone), app: frontmostBundleID) ?? .preset(.disabled)
             : .hardwareFn
     }
 
@@ -981,17 +981,17 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     }
 
     /// `app == nil` edits the global layer.
-    func setBinding(_ binding: ButtonBinding, for button: RemoteButton, app bundleID: String?) {
-        settings.setBinding(binding, for: button, app: bundleID)
-        guard button == .microphone, binding != .hardwareFn, !settings.customMappingEnabled else {
+    func setBinding(_ binding: ButtonBinding, for trigger: KeyTrigger, app bundleID: String?) {
+        settings.setBinding(binding, for: trigger, app: bundleID)
+        guard trigger == .tap(.microphone), binding != .hardwareFn, !settings.customMappingEnabled else {
             reconcileVoiceBinding()
             return
         }
         setCustomMappingEnabled(true)
     }
 
-    func clearOverride(for button: RemoteButton, app bundleID: String) {
-        settings.clearOverride(for: button, app: bundleID)
+    func clearBinding(for trigger: KeyTrigger, app bundleID: String?) {
+        settings.clearBinding(for: trigger, app: bundleID)
         reconcileVoiceBinding()
     }
 

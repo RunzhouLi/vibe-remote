@@ -22,7 +22,7 @@ struct RemoteButtonsTests {
 
     @Test func everyKnownUsageHasDefaultBinding() {
         for button in Set(RemoteButton.usageMap.values) {
-            #expect(ButtonBindingLayers.defaults.global[button] != nil, Comment(rawValue: button.rawValue))
+            #expect(ButtonBindingLayers.defaults.global[.tap(button)] != nil, Comment(rawValue: button.rawValue))
         }
     }
 

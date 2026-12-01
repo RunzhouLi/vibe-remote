@@ -372,7 +372,7 @@ check(
 )
 check(
     Set(RemoteButton.usageMap.values).allSatisfy {
-        ButtonBindingLayers.defaults.global[$0] != nil
+        ButtonBindingLayers.defaults.global[.tap($0)] != nil
     },
     "all known buttons have defaults"
 )
@@ -988,40 +988,73 @@ check(
         ButtonAction.appSwitcher.displayName == "切换应用（Command-Tab）",
     "context-menu and app-switcher keep their raw values while display names are clarified"
 )
+let menuTV = ButtonPair(.menu, .tv)!
 check(
     ButtonBindingLayers.defaults.global == [
-        .microphone: .hardwareFn,
-        .power: .preset(.escape),
-        .up: .preset(.arrowUp),
-        .left: .preset(.arrowLeft),
-        .ok: .preset(.returnKey),
-        .right: .preset(.arrowRight),
-        .down: .preset(.arrowDown),
-        .back: .preset(.deleteBackward),
-        .volumeUp: .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
-        .home: .preset(.appSwitcher),
-        .volumeDown: .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
-        .menu: .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
-        .tv: .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+        .tap(.microphone): .hardwareFn,
+        .tap(.power): .preset(.escape),
+        .tap(.up): .preset(.arrowUp),
+        .tap(.left): .preset(.arrowLeft),
+        .tap(.ok): .preset(.returnKey),
+        .tap(.right): .preset(.arrowRight),
+        .tap(.down): .preset(.arrowDown),
+        .tap(.back): .preset(.deleteBackward),
+        .tap(.volumeUp): .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
+        .tap(.home): .preset(.appSwitcher),
+        .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
+        .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
+        .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+        .chord(menuTV): .preset(.toggleMicrophone),
     ] && ButtonBindingLayers.defaults.appOverrides == [
         "com.anthropic.claudefordesktop": [
-            .microphone: .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
+            .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
         ],
     ],
-    "default global layer and Claude desktop microphone ⌘D seed"
+    "default global layer, Menu + TV microphone chord, and Claude desktop microphone ⌘D seed"
 )
 let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
 let defaultLayers = ButtonBindingLayers.defaults
 check(
-    defaultLayers.binding(for: .microphone, app: claudeApp) == .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)) &&
-        defaultLayers.binding(for: .ok, app: claudeApp) == .preset(.returnKey) &&
-        defaultLayers.binding(for: .microphone, app: "com.example.Other") == .hardwareFn &&
-        defaultLayers.binding(for: .microphone, app: nil) == .hardwareFn,
-    "an app override wins only for its own app and button; everything else follows global"
+    defaultLayers.binding(for: .tap(.microphone), app: claudeApp) == .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)) &&
+        defaultLayers.binding(for: .tap(.ok), app: claudeApp) == .preset(.returnKey) &&
+        defaultLayers.binding(for: .tap(.microphone), app: "com.example.Other") == .hardwareFn &&
+        defaultLayers.binding(for: .tap(.microphone), app: nil) == .hardwareFn &&
+        defaultLayers.binding(for: .chord(menuTV), app: claudeApp) == .preset(.toggleMicrophone),
+    "an app override wins only for its own app and trigger; everything else follows global"
 )
 check(
-    ButtonBindingLayers(global: [:], appOverrides: [:]).binding(for: .back, app: nil) == .preset(.disabled),
-    "a button absent from every layer resolves to disabled"
+    ButtonBindingLayers(global: [:], appOverrides: [:]).binding(for: .tap(.back), app: nil) == nil &&
+        defaultLayers.binding(for: .hold(.ok), app: nil) == nil,
+    "a trigger absent from every layer has no binding"
+)
+let gestureLayers = ButtonBindingLayers(
+    global: [.tap(.ok): .preset(.returnKey), .hold(.ok): .preset(.escape), .chord(menuTV): .preset(.toggleMicrophone)],
+    appOverrides: ["com.example.Editor": [.hold(.ok): .preset(.disabled), .doubleTap(.back): .preset(.playPause)]]
+)
+check(
+    gestureLayers.layer(for: "com.example.Editor") == [
+        .tap(.ok): .preset(.returnKey),
+        .chord(menuTV): .preset(.toggleMicrophone),
+        .doubleTap(.back): .preset(.playPause),
+    ] && gestureLayers.layer(for: nil)[.hold(.ok)] == .preset(.escape),
+    "an app layer adds its gestures and a disabled override switches a global gesture off"
+)
+check(
+    ButtonPair(.tv, .menu) == menuTV && menuTV.first == .menu &&
+        ButtonPair(.ok, .ok) == nil &&
+        ButtonPair(.microphone, .ok) == nil &&
+        ButtonPair(.home, .menu) == nil && ButtonPair(.menu, .home) == nil,
+    "a chord is unordered and never pairs a key with itself, the microphone, or the pairing combo"
+)
+check(
+    [KeyTrigger.tap(.volumeUp), .hold(.ok), .doubleTap(.back), .chord(menuTV)].allSatisfy {
+        KeyTrigger(storageKey: $0.storageKey) == $0
+    } && KeyTrigger(storageKey: "chord:menu+tv") == .chord(menuTV) &&
+        KeyTrigger(storageKey: "chord:home+menu") == nil &&
+        KeyTrigger(storageKey: "tap:ok+bogus") == nil &&
+        KeyTrigger(storageKey: "swipe:ok") == nil &&
+        KeyTrigger(storageKey: "ok") == nil,
+    "trigger storage keys round-trip and reject unknown or illegal triggers"
 )
 
 let customChord = KeyChord(
@@ -1090,19 +1123,25 @@ do {
     let defaults = UserDefaults(suiteName: suiteName)!
     defer { defaults.removePersistentDomain(forName: suiteName) }
     let settings = AppSettings(defaults: defaults)
-    settings.setBinding(.shortcut(customChord), for: .menu, app: nil)
-    settings.setBinding(.preset(.disabled), for: .back, app: "com.example.Editor")
+    settings.setBinding(.shortcut(customChord), for: .tap(.menu), app: nil)
+    settings.setBinding(.preset(.escape), for: .hold(.ok), app: nil)
+    settings.setBinding(.preset(.disabled), for: .tap(.back), app: "com.example.Editor")
+    settings.setBinding(.preset(.playPause), for: .doubleTap(.back), app: "com.example.Editor")
     settings.addAppLayer("com.example.Empty")
-    settings.clearOverride(for: .microphone, app: claudeApp)
+    settings.clearBinding(for: .tap(.microphone), app: claudeApp)
+    settings.clearBinding(for: .chord(menuTV), app: nil)
     let reloaded = AppSettings(defaults: defaults)
     check(
         reloaded.bindingLayers == settings.bindingLayers &&
-            reloaded.binding(for: .menu, app: "com.example.Editor") == .shortcut(customChord) &&
-            reloaded.binding(for: .back, app: "com.example.Editor") == .preset(.disabled) &&
-            reloaded.binding(for: .back, app: nil) == .preset(.deleteBackward) &&
+            reloaded.binding(for: .tap(.menu), app: "com.example.Editor") == .shortcut(customChord) &&
+            reloaded.binding(for: .hold(.ok), app: "com.example.Editor") == .preset(.escape) &&
+            reloaded.binding(for: .tap(.back), app: "com.example.Editor") == .preset(.disabled) &&
+            reloaded.binding(for: .doubleTap(.back), app: "com.example.Editor") == .preset(.playPause) &&
+            reloaded.binding(for: .tap(.back), app: nil) == .preset(.deleteBackward) &&
+            reloaded.binding(for: .chord(menuTV), app: nil) == nil &&
             reloaded.bindingLayers.appOverrides["com.example.Empty"] == [:] &&
             reloaded.bindingLayers.appOverrides[claudeApp] == [:],
-        "global edits, app overrides, empty layers, and a cleared seed survive a reload"
+        "global edits, gestures, app overrides, empty layers, a removed chord, and a cleared seed survive a reload"
     )
     reloaded.removeAppLayer("com.example.Editor")
     reloaded.resetBindings(app: nil)
@@ -1113,21 +1152,48 @@ do {
     )
 
     let stored = Data(#"""
-    {"global":{"ok":{"type":"preset","action":"escape"},"jog_wheel":{"type":"hardwareFn"}},
-     "apps":{"com.example.Editor":{"tv":{"type":"preset","action":"disabled"},"jog_wheel":{"type":"hardwareFn"}}}}
+    {"global":{"tap:ok":{"type":"preset","action":"escape"},"swipe:ok":{"type":"hardwareFn"},"chord:home+menu":{"type":"hardwareFn"}},
+     "apps":{"com.example.Editor":{"hold:tv":{"type":"preset","action":"disabled"},"tap:jog_wheel":{"type":"hardwareFn"}}}}
     """#.utf8)
     let decoded = try JSONDecoder().decode(ButtonBindingLayers.self, from: stored)
     let reencoded = try JSONDecoder().decode(ButtonBindingLayers.self, from: JSONEncoder().encode(decoded))
     check(
-        decoded.global[.ok] == .preset(.escape) &&
-            decoded.global[.back] == .preset(.deleteBackward) &&
-            decoded.global.count == RemoteButton.allCases.count &&
-            decoded.appOverrides == ["com.example.Editor": [.tv: .preset(.disabled)]] &&
+        decoded.global == [.tap(.ok): .preset(.escape)] &&
+            decoded.appOverrides == ["com.example.Editor": [.hold(.tv): .preset(.disabled)]] &&
             reencoded == decoded,
-        "stored layers ignore unknown buttons, fill missing global buttons, and round-trip"
+        "stored layers drop unknown or illegal triggers and round-trip"
     )
 } catch {
     check(false, "layered bindings persist: \(error)")
+}
+
+do {
+    // The exact shape a pre-gesture build wrote, including the Claude ⌘D seed.
+    let suiteName = "XiaomiRemoteBridgeMacSelfTest.migration.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    defaults.set(Data(#"""
+    {"global":{"ok":{"type":"preset","action":"escape"},"menu":{"type":"preset","action":"contextMenu"},"jog_wheel":{"type":"hardwareFn"}},
+     "apps":{"com.anthropic.claudefordesktop":{"microphone":{"type":"shortcut","chord":{"keyCode":2,"keyLabel":"D","modifiers":1}}},
+             "com.example.Editor":{"back":{"type":"preset","action":"disabled"}}}}
+    """#.utf8), forKey: "buttonBindingLayers")
+    let migrated = AppSettings(defaults: defaults).bindingLayers
+    check(
+        migrated.binding(for: .tap(.ok), app: nil) == .preset(.escape) &&
+            migrated.binding(for: .tap(.menu), app: nil) == .preset(.contextMenu) &&
+            migrated.binding(for: .tap(.back), app: nil) == .preset(.deleteBackward) &&
+            migrated.binding(for: .chord(menuTV), app: nil) == .preset(.toggleMicrophone) &&
+            migrated.appOverrides == [
+                claudeApp: [.tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command))],
+                "com.example.Editor": [.tap(.back): .preset(.disabled)],
+            ],
+        "legacy per-button layers migrate to taps, keep the Claude override, and gain the default chord"
+    )
+    check(
+        defaults.data(forKey: "buttonBindingLayers") == nil &&
+            AppSettings(defaults: defaults).bindingLayers == migrated,
+        "the legacy layers are migrated once, saved in the new shape, and removed"
+    )
 }
 
 // Legacy JSON with the unchanged contextMenu/appSwitcher raw values still decodes.
@@ -1146,10 +1212,10 @@ if let legacyDecoded = try? JSONDecoder().decode(
 // The new action round-trips through the real AppSettings persistence path.
 let rightClickSuite = "XiaomiRemoteBridgeMacSelfTest.rightClick.\(UUID().uuidString)"
 if let defaults = UserDefaults(suiteName: rightClickSuite) {
-    AppSettings(defaults: defaults).setBinding(.preset(.mouseRightClick), for: .menu, app: nil)
+    AppSettings(defaults: defaults).setBinding(.preset(.mouseRightClick), for: .tap(.menu), app: nil)
     let settings = AppSettings(defaults: defaults)
     check(
-        settings.binding(for: .menu, app: nil) == .preset(.mouseRightClick),
+        settings.binding(for: .tap(.menu), app: nil) == .preset(.mouseRightClick),
         "a menu key mapped to mouse right-click persists and reloads via AppSettings"
     )
     defaults.removePersistentDomain(forName: rightClickSuite)

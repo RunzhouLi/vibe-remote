@@ -70,9 +70,9 @@ struct KeysView: View {
     /// layer changes.
     private var overriddenKeys: Set<RemoteButton> {
         guard let layerApp else {
-            return Set(settings.bindingLayers.appOverrides.values.flatMap(\.keys))
+            return Set(settings.bindingLayers.appOverrides.values.flatMap(\.keys).compactMap(\.tapButton))
         }
-        return Set(settings.bindingLayers.appOverrides[layerApp]?.keys.map { $0 } ?? [])
+        return Set(settings.bindingLayers.appOverrides[layerApp]?.keys.compactMap(\.tapButton) ?? [])
     }
 
     private var layerPills: some View {
@@ -159,7 +159,7 @@ struct KeysView: View {
                 Divider()
                 Button("录制快捷键…") { recording = button }
                 if let app = layerApp {
-                    Button("跟随所有应用") { model.clearOverride(for: button, app: app) }
+                    Button("跟随所有应用") { model.clearBinding(for: .tap(button), app: app) }
                 }
             } label: {
                 bindingLabel(button)
@@ -176,16 +176,16 @@ struct KeysView: View {
 
     private func bindingLabel(_ button: RemoteButton) -> Text {
         guard let app = layerApp else {
-            return Text(settings.binding(for: button, app: nil).displayName)
+            return Text((settings.binding(for: .tap(button), app: nil) ?? .preset(.disabled)).displayName)
         }
-        guard let override = settings.bindingLayers.appOverrides[app]?[button] else {
+        guard let override = settings.bindingLayers.appOverrides[app]?[.tap(button)] else {
             return Text("跟随所有应用").foregroundColor(Palette.muted)
         }
         return Text(override.displayName)
     }
 
     private func setBinding(_ binding: ButtonBinding, for button: RemoteButton) {
-        model.setBinding(binding, for: button, app: layerApp)
+        model.setBinding(binding, for: .tap(button), app: layerApp)
         selected = button
     }
 
@@ -221,5 +221,12 @@ private struct AppIdentity: Identifiable {
         } icon: {
             if let icon { Image(nsImage: icon) }
         }
+    }
+}
+
+private extension KeyTrigger {
+    var tapButton: RemoteButton? {
+        guard case let .tap(button) = self else { return nil }
+        return button
     }
 }

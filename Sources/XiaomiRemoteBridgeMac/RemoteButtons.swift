@@ -121,6 +121,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case volumeDown
     case volumeMute
     case playPause
+    case toggleMicrophone
 
     var id: String { rawValue }
 
@@ -142,6 +143,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .volumeDown: return "系统音量 -"
         case .volumeMute: return "系统静音"
         case .playPause: return "播放 / 暂停"
+        case .toggleMicrophone: return "切换麦克风"
         }
     }
 }
@@ -223,37 +225,111 @@ enum ButtonBinding: Codable, Equatable {
     }
 }
 
+/// Two different keys pressed together, stored in diagram order so either
+/// press order names the same chord.
+struct ButtonPair: Hashable {
+    /// Held together, these put the remote into Bluetooth pairing.
+    static let pairingCombo: Set<RemoteButton> = [.home, .menu]
+
+    let first: RemoteButton
+    let second: RemoteButton
+
+    /// `nil` for a key paired with itself, the microphone (holding it is
+    /// voice), or the pairing combo.
+    init?(_ a: RemoteButton, _ b: RemoteButton) {
+        guard a != b, a != .microphone, b != .microphone, Set([a, b]) != Self.pairingCombo else { return nil }
+        let order = RemoteButton.allCases
+        (first, second) = order.firstIndex(of: a)! < order.firstIndex(of: b)! ? (a, b) : (b, a)
+    }
+
+    func contains(_ button: RemoteButton) -> Bool {
+        first == button || second == button
+    }
+}
+
+enum KeyTrigger: Hashable {
+    case tap(RemoteButton)
+    case hold(RemoteButton)
+    case doubleTap(RemoteButton)
+    case chord(ButtonPair)
+
+    var displayName: String {
+        switch self {
+        case let .tap(button): return button.displayName
+        case let .hold(button): return "长按\(button.displayName)"
+        case let .doubleTap(button): return "双击\(button.displayName)"
+        case let .chord(pair): return "\(pair.first.shortLabel) + \(pair.second.shortLabel)"
+        }
+    }
+
+    var storageKey: String {
+        switch self {
+        case let .tap(button): return "tap:\(button.rawValue)"
+        case let .hold(button): return "hold:\(button.rawValue)"
+        case let .doubleTap(button): return "doubleTap:\(button.rawValue)"
+        case let .chord(pair): return "chord:\(pair.first.rawValue)+\(pair.second.rawValue)"
+        }
+    }
+
+    init?(storageKey: String) {
+        let parts = storageKey.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        let names = parts[1].split(separator: "+")
+        let buttons = names.compactMap { RemoteButton(rawValue: String($0)) }
+        guard buttons.count == names.count else { return nil }
+        switch (parts[0], buttons.count) {
+        case ("tap", 1): self = .tap(buttons[0])
+        case ("hold", 1): self = .hold(buttons[0])
+        case ("doubleTap", 1): self = .doubleTap(buttons[0])
+        case ("chord", 2):
+            guard let pair = ButtonPair(buttons[0], buttons[1]) else { return nil }
+            self = .chord(pair)
+        default: return nil
+        }
+    }
+}
+
 /// Global bindings plus sparse per-app overrides keyed by bundle identifier.
 /// An app layer may exist with no overrides yet, right after it is added.
 struct ButtonBindingLayers: Equatable {
-    var global: [RemoteButton: ButtonBinding]
-    var appOverrides: [String: [RemoteButton: ButtonBinding]]
+    var global: [KeyTrigger: ButtonBinding]
+    var appOverrides: [String: [KeyTrigger: ButtonBinding]]
 
-    func binding(for button: RemoteButton, app bundleID: String?) -> ButtonBinding {
-        bundleID.flatMap { appOverrides[$0]?[button] } ?? global[button] ?? .preset(.disabled)
+    /// The app's override, else the global binding; `nil` when neither binds it.
+    func binding(for trigger: KeyTrigger, app bundleID: String?) -> ButtonBinding? {
+        bundleID.flatMap { appOverrides[$0]?[trigger] } ?? global[trigger]
+    }
+
+    /// Every live binding for an app. A disabled override switches a global
+    /// gesture off, so disabled entries are dropped.
+    func layer(for bundleID: String?) -> [KeyTrigger: ButtonBinding] {
+        global
+            .merging(bundleID.flatMap { appOverrides[$0] } ?? [:]) { _, app in app }
+            .filter { !$0.value.isDisabled }
     }
 
     static let claudeDesktopBundleID = "com.anthropic.claudefordesktop"
 
     static let defaults = ButtonBindingLayers(
         global: [
-            .microphone: .hardwareFn,
-            .power: .preset(.escape),
-            .up: .preset(.arrowUp),
-            .left: .preset(.arrowLeft),
-            .ok: .preset(.returnKey),
-            .right: .preset(.arrowRight),
-            .down: .preset(.arrowDown),
-            .back: .preset(.deleteBackward),
-            .volumeUp: .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
-            .home: .preset(.appSwitcher),
-            .volumeDown: .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
-            .menu: .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
-            .tv: .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+            .tap(.microphone): .hardwareFn,
+            .tap(.power): .preset(.escape),
+            .tap(.up): .preset(.arrowUp),
+            .tap(.left): .preset(.arrowLeft),
+            .tap(.ok): .preset(.returnKey),
+            .tap(.right): .preset(.arrowRight),
+            .tap(.down): .preset(.arrowDown),
+            .tap(.back): .preset(.deleteBackward),
+            .tap(.volumeUp): .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
+            .tap(.home): .preset(.appSwitcher),
+            .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
+            .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
+            .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+            .chord(ButtonPair(.menu, .tv)!): .preset(.toggleMicrophone),
         ],
         appOverrides: [
             claudeDesktopBundleID: [
-                .microphone: .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
+                .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
             ],
         ]
     )
@@ -265,26 +341,39 @@ extension ButtonBindingLayers: Codable {
         let apps: [String: [String: ButtonBinding]]
     }
 
-    /// Buttons this build does not know are dropped; global buttons missing from
-    /// the stored data fall back to the defaults.
+    /// Triggers this build does not know are dropped.
     init(from decoder: Decoder) throws {
         let stored = try Stored(from: decoder)
-        global = Self.defaults.global.merging(Self.buttons(stored.global)) { _, saved in saved }
-        appOverrides = stored.apps.mapValues(Self.buttons)
+        global = Self.triggers(stored.global)
+        appOverrides = stored.apps.mapValues(Self.triggers)
     }
 
     func encode(to encoder: Encoder) throws {
-        try Stored(
-            global: Dictionary(uniqueKeysWithValues: global.map { ($0.key.rawValue, $0.value) }),
-            apps: appOverrides.mapValues { layer in
-                Dictionary(uniqueKeysWithValues: layer.map { ($0.key.rawValue, $0.value) })
-            }
-        ).encode(to: encoder)
+        let raw = { (layer: [KeyTrigger: ButtonBinding]) in
+            Dictionary(uniqueKeysWithValues: layer.map { ($0.key.storageKey, $0.value) })
+        }
+        try Stored(global: raw(global), apps: appOverrides.mapValues(raw)).encode(to: encoder)
     }
 
-    private static func buttons(_ raw: [String: ButtonBinding]) -> [RemoteButton: ButtonBinding] {
+    /// Reads the per-button layers saved before gestures existed: each binding
+    /// becomes a tap, and the defaults fill everything else, the default chord
+    /// included.
+    static func migrating(legacy data: Data) -> ButtonBindingLayers? {
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
+        let taps = { (raw: [String: ButtonBinding]) in
+            Dictionary(uniqueKeysWithValues: raw.compactMap { key, value in
+                RemoteButton(rawValue: key).map { (KeyTrigger.tap($0), value) }
+            })
+        }
+        return ButtonBindingLayers(
+            global: defaults.global.merging(taps(stored.global)) { _, saved in saved },
+            appOverrides: stored.apps.mapValues(taps)
+        )
+    }
+
+    private static func triggers(_ raw: [String: ButtonBinding]) -> [KeyTrigger: ButtonBinding] {
         Dictionary(uniqueKeysWithValues: raw.compactMap { key, value in
-            RemoteButton(rawValue: key).map { ($0, value) }
+            KeyTrigger(storageKey: key).map { ($0, value) }
         })
     }
 }
