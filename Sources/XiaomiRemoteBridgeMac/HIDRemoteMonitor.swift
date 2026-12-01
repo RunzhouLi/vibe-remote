@@ -73,6 +73,10 @@ final class HIDRemoteMonitor {
     /// 60 s; pressing the key again before it runs continues the same recording.
     private var voiceContinuation: DispatchWorkItem?
     private var heldVoiceChord = HeldKeyChordLatch()
+    /// Set while the ⌘-Tab switcher is open with ⌘ held; firing it commits.
+    private var appSwitcherIdle: DispatchWorkItem?
+    /// Keys whose press the switcher consumed, so their release skips gestures.
+    private var switcherConsumed = Set<RemoteButton>()
     private var gestures = KeyGestureEngine()
     private var gestureDeadline: DispatchWorkItem?
     private var reconfiguring = false
@@ -149,6 +153,7 @@ final class HIDRemoteMonitor {
         repeatTimers.removeAll()
         resetGestures()
         releaseHeldVoiceChord()
+        closeAppSwitcher()
         // Forget held usages so a later release does not try to re-arm the
         // suppressor, and so no repeat can resume. Injected key/system events are
         // atomic down+up pairs, so there is no held synthetic key to release.
@@ -258,6 +263,7 @@ final class HIDRemoteMonitor {
         resetGestures()
         activeUsages.removeAll()
         releaseHeldVoiceChord()
+        closeAppSwitcher()
         forceReleaseVoiceKey()
         eventSuppressor.stop()
         if let activeDevice {
@@ -422,6 +428,7 @@ final class HIDRemoteMonitor {
                 eventSuppressor.arm(button: button, edge: .up)
             }
             repeatTimers.removeValue(forKey: usage)?.cancel()
+            if switcherConsumed.remove(button) != nil { continue }
             guard button == .microphone else {
                 guard perform(gestures.keyUp(button, at: now)) else { return }
                 continue
@@ -448,6 +455,14 @@ final class HIDRemoteMonitor {
             guard let button = RemoteButton.usageMap[usage] else { continue }
             if !activeDeviceIsSeized {
                 eventSuppressor.arm(button: button, edge: .down)
+            }
+            if appSwitcherIdle != nil {
+                if let command = AppSwitcherCommand(button) {
+                    switcherConsumed.insert(button)
+                    drive(command)
+                    continue
+                }
+                closeAppSwitcher()
             }
             guard button == .microphone else {
                 let firings = gestures.keyDown(button, at: now) { layerAtGestureStart?() ?? [:] }
@@ -487,6 +502,14 @@ final class HIDRemoteMonitor {
         for firing in firings {
             if firing.binding == .preset(.toggleMicrophone) {
                 onToggleMicrophone?()
+            } else if firing.binding == .preset(.appSwitcher) {
+                guard KeyboardInjector.isAccessibilityTrusted else {
+                    failForLostAccessibility()
+                    return false
+                }
+                KeyboardInjector.setCommandHeld(true)
+                drive(.next)
+                AppLogger.shared.write("HID SWITCHER open")
             } else if !KeyboardInjector.send(firing.binding) {
                 failForLostAccessibility()
                 return false
@@ -499,6 +522,28 @@ final class HIDRemoteMonitor {
             )
         }
         return true
+    }
+
+    /// Moves or ends the open switcher, then restarts its idle commit.
+    private func drive(_ command: AppSwitcherCommand) {
+        KeyboardInjector.switcher(command)
+        guard command != .commit, command != .cancel else {
+            closeAppSwitcher()
+            return
+        }
+        appSwitcherIdle?.cancel()
+        let idle = DispatchWorkItem { [weak self] in self?.closeAppSwitcher() }
+        appSwitcherIdle = idle
+        DispatchQueue.main.asyncAfter(deadline: .now() + AppSwitcherCommand.idleCommit, execute: idle)
+    }
+
+    /// Lets ⌘ go, which commits the switcher (or ends it after a cancel).
+    private func closeAppSwitcher() {
+        guard let idle = appSwitcherIdle else { return }
+        idle.cancel()
+        appSwitcherIdle = nil
+        KeyboardInjector.setCommandHeld(false)
+        AppLogger.shared.write("HID SWITCHER close")
     }
 
     private func scheduleGestureDeadline() {

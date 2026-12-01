@@ -820,6 +820,13 @@ check(
         MicrophonePermissionNextStep.resolve(for: .restricted) == .openSystemSettings,
     "Mac Fn microphone permission button requests once and opens Settings for every decided state"
 )
+check(
+    AppSwitcherCommand(.home) == .next && AppSwitcherCommand(.right) == .next &&
+        AppSwitcherCommand(.left) == .previous && AppSwitcherCommand(.ok) == .commit &&
+        AppSwitcherCommand(.back) == .cancel && AppSwitcherCommand(.up) == .ignore &&
+        AppSwitcherCommand(.microphone) == nil && AppSwitcherCommand(.menu) == nil,
+    "the open app switcher steers with Home/arrows, commits on OK, cancels on Back, and lets other keys commit then act"
+)
 if let defaults = UserDefaults(suiteName: suiteName) {
     let settings = AppSettings(defaults: defaults)
     check(

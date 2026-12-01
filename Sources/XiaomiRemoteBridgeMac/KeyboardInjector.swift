@@ -10,6 +10,28 @@ enum KeyboardInjector {
         AXIsProcessTrusted()
     }
 
+    /// The ⌘-Tab switcher stays open only while ⌘ is really down: any event
+    /// without the ⌘ flag reads as ⌘ released and commits. So a remote session
+    /// presses ⌘ for real, moves with ⌘-flagged keys, and commits by letting go.
+    static func switcher(_ command: AppSwitcherCommand) {
+        switch command {
+        case .next: postKey(code: 48, flags: .maskCommand)
+        case .previous: postKey(code: 123, flags: .maskCommand)
+        case .cancel: postKey(code: 53, flags: .maskCommand)
+        case .commit, .ignore: break
+        }
+    }
+
+    static func setCommandHeld(_ held: Bool) {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: held)
+        else { return }
+        event.type = .flagsChanged
+        event.flags = held ? .maskCommand : []
+        event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+        event.post(tap: .cghidEventTap)
+    }
+
     @discardableResult
     static func requestAccessibilityAccess() -> Bool {
         let options = [

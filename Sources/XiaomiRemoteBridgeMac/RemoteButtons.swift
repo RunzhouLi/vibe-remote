@@ -361,6 +361,32 @@ enum VoiceContinuation {
     }
 }
 
+/// What a remote key does while the ⌘-Tab switcher is open. `nil` means the key
+/// is not part of the switcher: the selection is committed and the key then does
+/// its usual job.
+enum AppSwitcherCommand: Equatable {
+    case next
+    case previous
+    case commit
+    case cancel
+    /// Swallowed so a stray press cannot close the switcher by surprise.
+    case ignore
+
+    init?(_ button: RemoteButton) {
+        switch button {
+        case .home, .right: self = .next
+        case .left: self = .previous
+        case .ok: self = .commit
+        case .back: self = .cancel
+        case .up, .down: self = .ignore
+        default: return nil
+        }
+    }
+
+    /// Without a key the switcher would keep ⌘ held forever; this commits it.
+    static let idleCommit: TimeInterval = 10
+}
+
 struct HeldKeyChordLatch {
     private(set) var chord: KeyChord?
 
