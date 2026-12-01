@@ -106,9 +106,20 @@ struct SetupView: View {
         case .done:
             DoneSummary(
                 variant: settings.xiaomiRemoteVariant,
-                hotKey: settings.inputToggleHotKey?.displayName
+                microphoneKeys: [settings.inputToggleHotKey?.displayName, microphoneChord].compactMap { $0 }
             )
         }
+    }
+
+    /// The global chord that switches the microphone, when this remote has its keys.
+    private var microphoneChord: String? {
+        let keys = settings.xiaomiRemoteVariant.mappableButtons
+        return settings.bindingLayers.global.compactMap { trigger, binding -> String? in
+            guard binding == .preset(.toggleMicrophone), case let .chord(pair) = trigger,
+                  keys.contains(pair.first), keys.contains(pair.second)
+            else { return nil }
+            return KeyTrigger.chord(pair).displayName
+        }.sorted().first
     }
 
     @ViewBuilder
@@ -264,7 +275,7 @@ struct LevelMeter: View {
 
 private struct DoneSummary: View {
     let variant: XiaomiRemoteVariant
-    let hotKey: String?
+    let microphoneKeys: [String]
 
     var body: some View {
         VStack(spacing: 28) {
@@ -282,8 +293,8 @@ private struct DoneSummary: View {
                 VStack(alignment: .leading, spacing: 22) {
                     tip(Image(systemName: "mic.fill"), "按住说话")
                     tip(Image(systemName: "power"), "停下 Claude")
-                    if let hotKey {
-                        tip(Text(hotKey), "切换麦克风")
+                    if !microphoneKeys.isEmpty {
+                        tip(Text(microphoneKeys.joined(separator: " 或 ")), "切换麦克风")
                     }
                 }
             }
@@ -295,7 +306,8 @@ private struct DoneSummary: View {
             key
                 .font(.system(size: 17, weight: .bold))
                 .foregroundColor(Palette.ok)
-                .frame(width: 72, height: 40)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 72, minHeight: 40)
                 .background(Capsule().fill(Palette.ok.opacity(0.12)))
             Text(text)
                 .font(.system(size: 19, weight: .semibold))

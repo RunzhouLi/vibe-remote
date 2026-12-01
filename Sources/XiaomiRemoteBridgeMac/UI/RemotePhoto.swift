@@ -44,7 +44,10 @@ struct RemotePhoto: View {
     var visibleHeight: CGFloat = 1
     var highlighted: Set<RemoteButton> = []
     var highlightColor = Palette.accent
-    var badged: Set<RemoteButton> = []
+    /// Keys drawn faded, so the remaining keys stand out.
+    var dimmed: Set<RemoteButton> = []
+    /// Keys outlined without the selection fill.
+    var ringed: Set<RemoteButton> = []
     var onTap: ((RemoteButton) -> Void)?
 
     private var height: CGFloat { width / Self.aspect }
@@ -70,11 +73,11 @@ struct RemotePhoto: View {
     private func hotspot(_ button: RemoteButton) -> some View {
         let frame = Self.frame(of: button, variant: variant)
         let isOn = highlighted.contains(button)
+        let isRinged = ringed.contains(button)
         let shape = Capsule()
         let spot = shape
-            .fill(isOn ? highlightColor.opacity(0.28) : Color.clear)
-            .overlay(shape.strokeBorder(isOn ? highlightColor : Color.clear, lineWidth: 3))
-            .overlay(badge(for: button), alignment: .topTrailing)
+            .fill(isOn ? highlightColor.opacity(0.28) : dimmed.contains(button) ? Palette.background.opacity(0.6) : Color.clear)
+            .overlay(shape.strokeBorder(isOn || isRinged ? highlightColor : Color.clear, lineWidth: isOn ? 3 : 2))
             .contentShape(shape)
             .frame(width: frame.width * width, height: frame.height * height)
             .position(x: frame.midX * width, y: frame.midY * height)
@@ -85,17 +88,6 @@ struct RemotePhoto: View {
                 .accessibilityLabel(Text(button.displayName))
         } else {
             spot.accessibilityHidden(true)
-        }
-    }
-
-    @ViewBuilder
-    private func badge(for button: RemoteButton) -> some View {
-        if badged.contains(button) {
-            Circle()
-                .fill(Palette.attention)
-                .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                .frame(width: 12, height: 12)
-                .offset(x: 3, y: -3)
         }
     }
 
