@@ -69,6 +69,8 @@ final class HIDRemoteMonitor {
     private var permissionMonitor: DispatchSourceTimer?
     private var voiceKeyIsDown = false
     private var heldVoiceChord = HeldKeyChordLatch()
+    private var gestures = KeyGestureEngine()
+    private var gestureDeadline: DispatchWorkItem?
     private var reconfiguring = false
     private var reportedReading = false
     /// Runtime action gate. When true (bridge runtime disabled) the monitor keeps
@@ -99,9 +101,12 @@ final class HIDRemoteMonitor {
     /// device. This closes the race where the IOHID service appears after the
     /// settings/model callback that initially prepared a custom voice binding.
     var canAdoptDevice: (() -> Bool)?
-    /// Resolves a button's binding at key-down. Repeats and the held microphone
-    /// chord keep using what was resolved here until key-up.
-    var bindingAtKeyDown: ((RemoteButton) -> ButtonBinding)?
+    /// The microphone key's binding at key-down; a held chord keeps it until key-up.
+    var voiceBindingAtKeyDown: (() -> ButtonBinding)?
+    /// The live bindings for the frontmost app, read when a gesture starts.
+    var layerAtGestureStart: (() -> [KeyTrigger: ButtonBinding])?
+    /// A gesture bound to 「切换麦克风」 fired.
+    var onToggleMicrophone: (() -> Void)?
 
     /// Whether the HID pipeline is a healthy F5 reader: the manager is open, so it
     /// watches the current AND all future RC003 devices (Apple `IOHIDManagerOpen`
@@ -136,6 +141,7 @@ final class HIDRemoteMonitor {
         guard suppressed else { return }
         repeatTimers.values.forEach { $0.cancel() }
         repeatTimers.removeAll()
+        resetGestures()
         releaseHeldVoiceChord()
         // Forget held usages so a later release does not try to re-arm the
         // suppressor, and so no repeat can resume. Injected key/system events are
@@ -243,6 +249,7 @@ final class HIDRemoteMonitor {
         permissionMonitor = nil
         repeatTimers.values.forEach { $0.cancel() }
         repeatTimers.removeAll()
+        resetGestures()
         activeUsages.removeAll()
         releaseHeldVoiceChord()
         forceReleaseVoiceKey()
@@ -358,6 +365,7 @@ final class HIDRemoteMonitor {
         forceReleaseVoiceKey()
         repeatTimers.values.forEach { $0.cancel() }
         repeatTimers.removeAll()
+        resetGestures()
         updateStatus("RC003 按键设备已断开")
         AppLogger.shared.write("HID DISCONNECTED")
         // The manager stays open and keeps watching for the RC003 to return, so
@@ -397,40 +405,100 @@ final class HIDRemoteMonitor {
         // ordinary key/mouse/system action and start no repeat.
         guard !actionsSuppressed else { return }
 
+        // Releases go first so a key let go in the same report as its partner's
+        // press is not counted as held for a chord.
+        let now = ProcessInfo.processInfo.systemUptime
+        for usage in released {
+            guard let button = RemoteButton.usageMap[usage] else { continue }
+            if !activeDeviceIsSeized {
+                eventSuppressor.arm(button: button, edge: .up)
+            }
+            repeatTimers.removeValue(forKey: usage)?.cancel()
+            guard button == .microphone else {
+                guard perform(gestures.keyUp(button, at: now)) else { return }
+                continue
+            }
+            guard releaseHeldVoiceChord() else {
+                failForLostAccessibility()
+                return
+            }
+        }
+
         for usage in pressed.sorted() {
             guard let button = RemoteButton.usageMap[usage] else { continue }
-            let binding = bindingAtKeyDown?(button) ?? .preset(.disabled)
             if !activeDeviceIsSeized {
                 eventSuppressor.arm(button: button, edge: .down)
             }
+            guard button == .microphone else {
+                let firings = gestures.keyDown(button, at: now) { layerAtGestureStart?() ?? [:] }
+                guard perform(firings) else { return }
+                continue
+            }
+            // Holding the microphone key is voice, so it never joins a gesture.
+            let binding = voiceBindingAtKeyDown?() ?? .preset(.disabled)
             let delivered: Bool
-            if button == .microphone, case let .shortcut(chord) = binding {
+            if case let .shortcut(chord) = binding {
                 delivered = KeyboardInjector.send(chord, edge: .down)
                 if delivered { heldVoiceChord.press(chord) }
             } else {
                 delivered = KeyboardInjector.send(binding)
             }
-            if !delivered {
-                stop()
-                updateStatus("辅助功能权限已失效；已释放遥控器")
+            guard delivered else {
+                failForLostAccessibility()
                 return
             }
-            startRepeatIfNeeded(usage: usage, button: button, binding: binding)
             AppLogger.shared.write("HID BUTTON down=\(button.rawValue) action=\(binding.displayName)")
         }
+        scheduleGestureDeadline()
+    }
 
-        for usage in released {
-            if !activeDeviceIsSeized, let button = RemoteButton.usageMap[usage] {
-                eventSuppressor.arm(button: button, edge: .up)
+    /// Delivers what the gesture engine fired. Returns `false` after stopping
+    /// for lost Accessibility.
+    private func perform(_ firings: [KeyGestureEngine.Firing]) -> Bool {
+        for firing in firings {
+            if firing.binding == .preset(.toggleMicrophone) {
+                onToggleMicrophone?()
+            } else if !KeyboardInjector.send(firing.binding) {
+                failForLostAccessibility()
+                return false
             }
-            if RemoteButton.usageMap[usage] == .microphone,
-               !releaseHeldVoiceChord() {
-                stop()
-                updateStatus("辅助功能权限已失效；已释放遥控器")
+            if firing.canRepeat, case let .tap(button) = firing.trigger {
+                startRepeatIfNeeded(usage: button.hidUsage, button: button, binding: firing.binding)
+            }
+            AppLogger.shared.write(
+                "HID GESTURE \(firing.trigger.storageKey) action=\(firing.binding.displayName)"
+            )
+        }
+        return true
+    }
+
+    private func scheduleGestureDeadline() {
+        gestureDeadline?.cancel()
+        gestureDeadline = nil
+        guard let deadline = gestures.nextDeadline else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.actionsSuppressed else { return }
+            guard self.runtimePermissionsAreValid() else {
+                self.releaseForRevokedPermissions()
                 return
             }
-            repeatTimers.removeValue(forKey: usage)?.cancel()
+            guard self.perform(self.gestures.tick(at: ProcessInfo.processInfo.systemUptime)) else { return }
+            self.scheduleGestureDeadline()
         }
+        gestureDeadline = work
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func resetGestures() {
+        gestureDeadline?.cancel()
+        gestureDeadline = nil
+        gestures.reset()
+    }
+
+    private func failForLostAccessibility() {
+        stop()
+        updateStatus("辅助功能权限已失效；已释放遥控器")
     }
 
     private func startRepeatIfNeeded(

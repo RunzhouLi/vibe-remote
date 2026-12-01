@@ -61,6 +61,9 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// the single app input to binding resolution.
     private var frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     private var frontmostAppObserver: NSObjectProtocol?
+    /// A remote gesture asked to switch the microphone; the app delegate answers
+    /// it like the ⌃⌥M hotkey, with sound and HUD.
+    var onToggleMicrophone: (() -> Void)?
     /// The microphone binding the device-level F5 mapping currently matches. The
     /// mic key dispatches from this, not from a fresh resolve, because the
     /// mapping may only change while the key is up and no stream runs.
@@ -105,11 +108,15 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         monitor.canAdoptDevice = { [weak self] in
             self?.prepareVoiceMappingForHIDAdoption() ?? false
         }
-        monitor.bindingAtKeyDown = { [weak self] button in
-            guard let self else { return .preset(.disabled) }
-            return button == .microphone
-                ? self.appliedVoiceBinding
-                : self.settings.binding(for: .tap(button), app: self.frontmostBundleID) ?? .preset(.disabled)
+        monitor.voiceBindingAtKeyDown = { [weak self] in
+            self?.appliedVoiceBinding ?? .preset(.disabled)
+        }
+        monitor.layerAtGestureStart = { [weak self] in
+            guard let self else { return [:] }
+            return self.settings.bindingLayers.layer(for: self.frontmostBundleID)
+        }
+        monitor.onToggleMicrophone = { [weak self] in
+            self?.onToggleMicrophone?()
         }
         return monitor
     }()

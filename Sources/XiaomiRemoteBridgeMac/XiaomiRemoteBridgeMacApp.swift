@@ -40,6 +40,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installTerminationSignalHandlers()
+        model.onToggleMicrophone = { [weak self] in self?.toggleSystemInput() }
         configureStatusItem()
         observeModel()
         model.reconcileLaunchAtLogin()
