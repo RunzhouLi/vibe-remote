@@ -201,6 +201,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     }
 
     private var voiceStreamStartedAt: Date?
+    @Published private(set) var batteryLevel: Int?
 
     func play(_ sound: FeedbackSound) {
         guard settings.soundEffectsEnabled else { return }
@@ -805,6 +806,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         if case .ready = state {
             // Keep the model reported during this connection's service discovery.
         } else {
+            batteryLevel = nil
             toggleCoordinator.reset()
             detectedXiaomiModelNumber = nil
             remoteVoiceKeyMonitor.stop()
@@ -852,6 +854,11 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         updateVoiceFunctionKeyState(streaming: true)
         isStreaming = true
         voiceStreamStartedAt = Date()
+    }
+
+    func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didUpdateBatteryLevel percent: Int) {
+        batteryLevel = min(100, max(0, percent))
+        AppLogger.shared.write("BLE BATTERY percent=\(percent)")
     }
 
     func bluetoothBridgeDidStopVoice(_ bridge: XiaomiBluetoothBridge) {

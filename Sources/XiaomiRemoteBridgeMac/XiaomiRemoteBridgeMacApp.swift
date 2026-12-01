@@ -27,6 +27,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private var terminationSignalSources: [DispatchSourceSignal] = []
     private var shownIcon = ""
 
+    private let batteryItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let batterySeparator = NSMenuItem.separator()
     /// The single next action when something is wrong; hidden otherwise.
     private let nextActionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let nextActionSeparator = NSMenuItem.separator()
@@ -92,6 +94,9 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         // squareLength keeps the menu-bar footprint as small as macOS allows.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.toolTip = "Vibe Remote"
+        // Enabled (opens the main window) so the low-battery red is not greyed out.
+        batteryItem.target = self
+        batteryItem.action = #selector(showMain)
         nextActionItem.target = self
         nextActionItem.action = #selector(performNextAction)
         remoteMicItem.target = self
@@ -102,6 +107,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         pauseItem.action = #selector(toggleBridge)
         let menu = NSMenu()
         menu.delegate = self
+        menu.addItem(batteryItem)
+        menu.addItem(batterySeparator)
         menu.addItem(nextActionItem)
         menu.addItem(nextActionSeparator)
         menu.addItem(remoteMicItem)
@@ -164,6 +171,21 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .store(in: &subscriptions)
     }
 
+    private func refreshBatteryItem() {
+        batteryItem.isHidden = model.batteryLevel == nil
+        batterySeparator.isHidden = model.batteryLevel == nil
+        guard let percent = model.batteryLevel else { return }
+        let low = percent <= 20
+        batteryItem.attributedTitle = NSAttributedString(
+            string: "遥控器电量 \(percent)%",
+            attributes: [.foregroundColor: low ? NSColor.systemRed : NSColor.labelColor]
+        )
+        let symbol = ["battery.0", "battery.25", "battery.50", "battery.75", "battery.100"][min(4, (percent + 12) / 25)]
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        image?.isTemplate = !low
+        batteryItem.image = image
+    }
+
     private func refreshMenuStatus() {
         let isRC003 = model.settings.selectedDeviceProfile == .xiaomiRC003
         let snapshot = model.snapshot
@@ -185,6 +207,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         remoteMicItem.state = model.systemInputIsVoice ? .on : .off
         computerMicItem.state = model.systemInputIsVoice ? .off : .on
         pauseItem.isHidden = !isRC003
+        refreshBatteryItem()
         pauseItem.title = model.bridgeEnabled ? "暂停遥控器" : "恢复遥控器"
         setIcon(health)
     }

@@ -40,6 +40,7 @@ protocol XiaomiBluetoothBridgeDelegate: AnyObject {
         didObserveVoiceKey edge: RemoteEventEdge
     )
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didDecode samples: [Int16])
+    func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didUpdateBatteryLevel percent: Int)
 }
 
 private final class XiaomiPeripheralDelegateProxy: NSObject, CBPeripheralDelegate {
@@ -150,6 +151,8 @@ final class XiaomiBluetoothBridge: NSObject {
     private let controlUUID = CBUUID(string: ATVVProtocol.controlUUID)
     private let deviceInformationServiceUUID = CBUUID(string: "180A")
     private let modelNumberUUID = CBUUID(string: "2A24")
+    private let batteryServiceUUID = CBUUID(string: "180F")
+    private let batteryLevelUUID = CBUUID(string: "2A19")
 
     private(set) var state: BluetoothBridgeState = .stopped {
         didSet {
@@ -689,7 +692,7 @@ extension XiaomiBluetoothBridge: CBCentralManagerDelegate {
         lifecycle = .discovering(generation)
         state = .discovering
         startInitializationTimeout(generation: generation)
-        peripheral.discoverServices([serviceUUID, deviceInformationServiceUUID])
+        peripheral.discoverServices([serviceUUID, deviceInformationServiceUUID, batteryServiceUUID])
         AppLogger.shared.write("BLE CONNECTED name=\(peripheral.name ?? "unknown")")
     }
 
@@ -769,6 +772,10 @@ extension XiaomiBluetoothBridge {
             return
         }
         peripheral.discoverCharacteristics([modelNumberUUID], for: deviceInformationService)
+        // Battery is optional: a remote without it still bridges voice and keys.
+        if let batteryService = peripheral.services?.first(where: { $0.uuid == batteryServiceUUID }) {
+            peripheral.discoverCharacteristics([batteryLevelUUID], for: batteryService)
+        }
         guard let service = peripheral.services?.first(where: { $0.uuid == serviceUUID }) else {
             state = .failed("遥控器未提供 ATVV 语音服务")
             scheduleReconnect(discardCachedIdentity: true)
@@ -790,6 +797,14 @@ extension XiaomiBluetoothBridge {
               isCurrent(peripheral),
               currentGeneration() == generation
         else { return }
+        if service.uuid == batteryServiceUUID {
+            guard error == nil,
+                  let level = service.characteristics?.first(where: { $0.uuid == batteryLevelUUID })
+            else { return }
+            peripheral.setNotifyValue(true, for: level)
+            peripheral.readValue(for: level)
+            return
+        }
         if service.uuid == deviceInformationServiceUUID {
             guard lifecycle.acceptsModelDiscovery(generation: generation) else { return }
             if let error {
@@ -846,7 +861,8 @@ extension XiaomiBluetoothBridge {
         guard shouldRun,
               isCurrent(peripheral),
               currentGeneration() == generation,
-              lifecycle.acceptsNotificationUpdate(generation: generation)
+              lifecycle.acceptsNotificationUpdate(generation: generation),
+              characteristic.uuid != batteryLevelUUID
         else { return }
         if let error {
             state = .failed("订阅语音通道失败：\(error.localizedDescription)")
@@ -875,6 +891,11 @@ extension XiaomiBluetoothBridge {
               isCurrent(peripheral),
               currentGeneration() == generation
         else { return }
+        if characteristic.uuid == batteryLevelUUID {
+            guard error == nil, let percent = characteristic.value?.first else { return }
+            delegate?.bluetoothBridge(self, didUpdateBatteryLevel: Int(percent))
+            return
+        }
         if characteristic.uuid == modelNumberUUID {
             guard lifecycle.acceptsModelValue(generation: generation) else {
                 AppLogger.shared.write("BLE MODEL ignored_stale_phase")
