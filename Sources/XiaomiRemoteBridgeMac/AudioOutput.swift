@@ -172,6 +172,7 @@ enum CoreAudioDeviceCatalog {
 final class VirtualAudioOutput {
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
+    private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
     private let diagnostics: AudioPathDiagnostics
     private let sourceFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
@@ -179,6 +180,13 @@ final class VirtualAudioOutput {
         channels: 1,
         interleaved: false
     )!
+
+    private static let defaultDeviceAddresses = [
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioHardwarePropertyDefaultOutputDevice,
+    ].map {
+        AudioObjectPropertyAddress(mSelector: $0, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
 
     private(set) var selectedDevice: AudioDeviceInfo?
     private(set) var status = "未选择语音输出设备"
@@ -234,6 +242,19 @@ final class VirtualAudioOutput {
             self.engine = engine
             self.player = player
             selectedDevice = device
+            // A system default device change (our own default-input switch included)
+            // silently stops this engine's output to the explicit device without an
+            // AVAudioEngineConfigurationChange, so speech stops reaching the voice
+            // device. Rebuild the engine whenever either default changes.
+            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                AppLogger.shared.write("AUDIO RECONFIGURE reason=default_device_changed")
+                self?.configure(deviceUID: deviceUID)
+            }
+            Self.defaultDeviceAddresses.forEach { address in
+                var address = address
+                AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+            }
+            defaultDeviceListener = listener
             status = "语音输出：\(device.name)"
             // Log de-identified: the device name/UID is shown in the UI status
             // above but must never be written to the on-disk log.
@@ -352,6 +373,13 @@ final class VirtualAudioOutput {
     }
 
     func stop() {
+        if let listener = defaultDeviceListener {
+            Self.defaultDeviceAddresses.forEach { address in
+                var address = address
+                AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+            }
+        }
+        defaultDeviceListener = nil
         player?.stop()
         engine?.stop()
         player = nil
