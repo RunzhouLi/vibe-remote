@@ -223,6 +223,72 @@ enum ButtonBinding: Codable, Equatable {
     }
 }
 
+/// Global bindings plus sparse per-app overrides keyed by bundle identifier.
+/// An app layer may exist with no overrides yet, right after it is added.
+struct ButtonBindingLayers: Equatable {
+    var global: [RemoteButton: ButtonBinding]
+    var appOverrides: [String: [RemoteButton: ButtonBinding]]
+
+    func binding(for button: RemoteButton, app bundleID: String?) -> ButtonBinding {
+        bundleID.flatMap { appOverrides[$0]?[button] } ?? global[button] ?? .preset(.disabled)
+    }
+
+    static let claudeDesktopBundleID = "com.anthropic.claudefordesktop"
+
+    static let defaults = ButtonBindingLayers(
+        global: [
+            .microphone: .hardwareFn,
+            .power: .preset(.escape),
+            .up: .preset(.arrowUp),
+            .left: .preset(.arrowLeft),
+            .ok: .preset(.returnKey),
+            .right: .preset(.arrowRight),
+            .down: .preset(.arrowDown),
+            .back: .preset(.deleteBackward),
+            .volumeUp: .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
+            .home: .preset(.appSwitcher),
+            .volumeDown: .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
+            .menu: .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
+            .tv: .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+        ],
+        appOverrides: [
+            claudeDesktopBundleID: [
+                .microphone: .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
+            ],
+        ]
+    )
+}
+
+extension ButtonBindingLayers: Codable {
+    private struct Stored: Codable {
+        let global: [String: ButtonBinding]
+        let apps: [String: [String: ButtonBinding]]
+    }
+
+    /// Buttons this build does not know are dropped; global buttons missing from
+    /// the stored data fall back to the defaults.
+    init(from decoder: Decoder) throws {
+        let stored = try Stored(from: decoder)
+        global = Self.defaults.global.merging(Self.buttons(stored.global)) { _, saved in saved }
+        appOverrides = stored.apps.mapValues(Self.buttons)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try Stored(
+            global: Dictionary(uniqueKeysWithValues: global.map { ($0.key.rawValue, $0.value) }),
+            apps: appOverrides.mapValues { layer in
+                Dictionary(uniqueKeysWithValues: layer.map { ($0.key.rawValue, $0.value) })
+            }
+        ).encode(to: encoder)
+    }
+
+    private static func buttons(_ raw: [String: ButtonBinding]) -> [RemoteButton: ButtonBinding] {
+        Dictionary(uniqueKeysWithValues: raw.compactMap { key, value in
+            RemoteButton(rawValue: key).map { ($0, value) }
+        })
+    }
+}
+
 struct HeldKeyChordLatch {
     private(set) var chord: KeyChord?
 

@@ -99,6 +99,9 @@ final class HIDRemoteMonitor {
     /// device. This closes the race where the IOHID service appears after the
     /// settings/model callback that initially prepared a custom voice binding.
     var canAdoptDevice: (() -> Bool)?
+    /// Resolves a button's binding at key-down. Repeats and the held microphone
+    /// chord keep using what was resolved here until key-up.
+    var bindingAtKeyDown: ((RemoteButton) -> ButtonBinding)?
 
     /// Whether the HID pipeline is a healthy F5 reader: the manager is open, so it
     /// watches the current AND all future RC003 devices (Apple `IOHIDManagerOpen`
@@ -396,7 +399,7 @@ final class HIDRemoteMonitor {
 
         for usage in pressed.sorted() {
             guard let button = RemoteButton.usageMap[usage] else { continue }
-            let binding = settings.binding(for: button)
+            let binding = bindingAtKeyDown?(button) ?? .preset(.disabled)
             if !activeDeviceIsSeized {
                 eventSuppressor.arm(button: button, edge: .down)
             }

@@ -324,7 +324,7 @@ check(
 )
 check(
     Set(RemoteButton.usageMap.values).allSatisfy {
-        AppSettings.defaultBindings[$0] != nil
+        ButtonBindingLayers.defaults.global[$0] != nil
     },
     "all known buttons have defaults"
 )
@@ -773,21 +773,15 @@ check(
     "Mac Fn microphone permission button requests once and opens Settings for every decided state"
 )
 if let defaults = UserDefaults(suiteName: suiteName) {
-    let saved = try JSONEncoder().encode([
-        RemoteButton.back.rawValue: ButtonAction.disabled,
-    ])
-    defaults.set(saved, forKey: "buttonBindings")
-    defaults.set(true, forKey: "exclusiveHID")
     let settings = AppSettings(defaults: defaults)
     check(
-        settings.action(for: .back) == .disabled &&
-            settings.action(for: .up) == .arrowUp &&
+        settings.bindingLayers == .defaults &&
             settings.customMappingEnabled &&
             settings.selectedDeviceProfile == .xiaomiRC003 &&
             settings.xiaomiRemoteVariant == .rc003Pro &&
             settings.localFnMicEnabled &&
             settings.launchAtLoginEnabled,
-        "saved bindings and legacy mapping toggle migrate"
+        "fresh settings start from the layered defaults with custom mapping on"
     )
     settings.selectedDeviceProfile = .djiMic2
     settings.xiaomiRemoteVariant = .arn9
@@ -940,10 +934,39 @@ check(
     "context-menu and app-switcher keep their raw values while display names are clarified"
 )
 check(
-    AppSettings.defaultBindings[.menu] == .preset(.contextMenu) &&
-        AppSettings.defaultBindings[.tv] == .preset(.appSwitcher) &&
-        AppSettings.defaultBindings[.microphone] == .hardwareFn,
-    "menu default stays contextMenu (Shift-F10); TV stays appSwitcher (Command-Tab)"
+    ButtonBindingLayers.defaults.global == [
+        .microphone: .hardwareFn,
+        .power: .preset(.escape),
+        .up: .preset(.arrowUp),
+        .left: .preset(.arrowLeft),
+        .ok: .preset(.returnKey),
+        .right: .preset(.arrowRight),
+        .down: .preset(.arrowDown),
+        .back: .preset(.deleteBackward),
+        .volumeUp: .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
+        .home: .preset(.appSwitcher),
+        .volumeDown: .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
+        .menu: .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
+        .tv: .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+    ] && ButtonBindingLayers.defaults.appOverrides == [
+        "com.anthropic.claudefordesktop": [
+            .microphone: .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
+        ],
+    ],
+    "default global layer and Claude desktop microphone ⌘D seed"
+)
+let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
+let defaultLayers = ButtonBindingLayers.defaults
+check(
+    defaultLayers.binding(for: .microphone, app: claudeApp) == .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)) &&
+        defaultLayers.binding(for: .ok, app: claudeApp) == .preset(.returnKey) &&
+        defaultLayers.binding(for: .microphone, app: "com.example.Other") == .hardwareFn &&
+        defaultLayers.binding(for: .microphone, app: nil) == .hardwareFn,
+    "an app override wins only for its own app and button; everything else follows global"
+)
+check(
+    ButtonBindingLayers(global: [:], appOverrides: [:]).binding(for: .back, app: nil) == .preset(.disabled),
+    "a button absent from every layer resolves to disabled"
 )
 
 let customChord = KeyChord(
@@ -1008,23 +1031,48 @@ check(
 )
 
 do {
-    let suiteName = "XiaomiRemoteBridgeMacSelfTest.v2.\(UUID().uuidString)"
+    let suiteName = "XiaomiRemoteBridgeMacSelfTest.layers.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
     defer { defaults.removePersistentDomain(forName: suiteName) }
-    let saved: [String: ButtonBinding] = [
-        RemoteButton.menu.rawValue: .shortcut(customChord),
-        RemoteButton.microphone.rawValue: .shortcut(customChord),
-    ]
-    defaults.set(try JSONEncoder().encode(saved), forKey: "buttonBindingsV2")
     let settings = AppSettings(defaults: defaults)
+    settings.setBinding(.shortcut(customChord), for: .menu, app: nil)
+    settings.setBinding(.preset(.disabled), for: .back, app: "com.example.Editor")
+    settings.addAppLayer("com.example.Empty")
+    settings.clearOverride(for: .microphone, app: claudeApp)
+    let reloaded = AppSettings(defaults: defaults)
     check(
-        settings.binding(for: .menu) == .shortcut(customChord) &&
-            settings.binding(for: .microphone) == .shortcut(customChord) &&
-            settings.binding(for: .back) == .preset(.deleteBackward),
-        "v2 custom bindings persist and merge with defaults"
+        reloaded.bindingLayers == settings.bindingLayers &&
+            reloaded.binding(for: .menu, app: "com.example.Editor") == .shortcut(customChord) &&
+            reloaded.binding(for: .back, app: "com.example.Editor") == .preset(.disabled) &&
+            reloaded.binding(for: .back, app: nil) == .preset(.deleteBackward) &&
+            reloaded.bindingLayers.appOverrides["com.example.Empty"] == [:] &&
+            reloaded.bindingLayers.appOverrides[claudeApp] == [:],
+        "global edits, app overrides, empty layers, and a cleared seed survive a reload"
+    )
+    reloaded.removeAppLayer("com.example.Editor")
+    reloaded.resetBindings(app: nil)
+    check(
+        AppSettings(defaults: defaults).bindingLayers.appOverrides["com.example.Editor"] == nil &&
+            AppSettings(defaults: defaults).bindingLayers.global == ButtonBindingLayers.defaults.global,
+        "removing an app layer and resetting the global layer persist"
+    )
+
+    let stored = Data(#"""
+    {"global":{"ok":{"type":"preset","action":"escape"},"jog_wheel":{"type":"hardwareFn"}},
+     "apps":{"com.example.Editor":{"tv":{"type":"preset","action":"disabled"},"jog_wheel":{"type":"hardwareFn"}}}}
+    """#.utf8)
+    let decoded = try JSONDecoder().decode(ButtonBindingLayers.self, from: stored)
+    let reencoded = try JSONDecoder().decode(ButtonBindingLayers.self, from: JSONEncoder().encode(decoded))
+    check(
+        decoded.global[.ok] == .preset(.escape) &&
+            decoded.global[.back] == .preset(.deleteBackward) &&
+            decoded.global.count == RemoteButton.allCases.count &&
+            decoded.appOverrides == ["com.example.Editor": [.tv: .preset(.disabled)]] &&
+            reencoded == decoded,
+        "stored layers ignore unknown buttons, fill missing global buttons, and round-trip"
     )
 } catch {
-    check(false, "v2 custom bindings persist and merge with defaults: \(error)")
+    check(false, "layered bindings persist: \(error)")
 }
 
 // Legacy JSON with the unchanged contextMenu/appSwitcher raw values still decodes.
@@ -1043,14 +1091,10 @@ if let legacyDecoded = try? JSONDecoder().decode(
 // The new action round-trips through the real AppSettings persistence path.
 let rightClickSuite = "XiaomiRemoteBridgeMacSelfTest.rightClick.\(UUID().uuidString)"
 if let defaults = UserDefaults(suiteName: rightClickSuite) {
-    let saved = try JSONEncoder().encode([
-        RemoteButton.menu.rawValue: ButtonAction.mouseRightClick,
-    ])
-    defaults.set(saved, forKey: "buttonBindings")
+    AppSettings(defaults: defaults).setBinding(.preset(.mouseRightClick), for: .menu, app: nil)
     let settings = AppSettings(defaults: defaults)
     check(
-        settings.action(for: .menu) == .mouseRightClick &&
-            settings.action(for: .tv) == .appSwitcher,
+        settings.binding(for: .menu, app: nil) == .preset(.mouseRightClick),
         "a menu key mapped to mouse right-click persists and reloads via AppSettings"
     )
     defaults.removePersistentDomain(forName: rightClickSuite)

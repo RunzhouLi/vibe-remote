@@ -22,7 +22,7 @@ struct RemoteButtonsTests {
 
     @Test func everyKnownUsageHasDefaultBinding() {
         for button in Set(RemoteButton.usageMap.values) {
-            #expect(AppSettings.defaultBindings[button] != nil, Comment(rawValue: button.rawValue))
+            #expect(ButtonBindingLayers.defaults.global[button] != nil, Comment(rawValue: button.rawValue))
         }
     }
 
@@ -83,30 +83,6 @@ struct RemoteButtonsTests {
             inputMonitoringGranted: true,
             accessibilityGranted: true
         ) == .none)
-    }
-
-    @Test func savedBindingsMergeWithDefaults() throws {
-        let suiteName = "XiaomiRemoteBridgeMacTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let saved = try JSONEncoder().encode([RemoteButton.back.rawValue: ButtonAction.disabled])
-        defaults.set(saved, forKey: "buttonBindings")
-        let settings = AppSettings(defaults: defaults)
-
-        #expect(settings.action(for: .back) == .disabled)
-        #expect(settings.action(for: .up) == .arrowUp)
-    }
-
-    @Test func migratesLegacyExclusiveToggleToCustomMappingToggle() throws {
-        let suiteName = "XiaomiRemoteBridgeMacTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        defaults.set(true, forKey: "exclusiveHID")
-        let settings = AppSettings(defaults: defaults)
-
-        #expect(settings.customMappingEnabled)
     }
 
     @Test func deviceProfileDefaultsToRC003AndPersistsDJISelection() throws {
@@ -206,48 +182,11 @@ struct RemoteButtonsTests {
         #expect(ButtonAction.appSwitcher.displayName == "切换应用（Command-Tab）")
     }
 
-    @Test func menuDefaultBindingStaysContextMenu() {
-        #expect(AppSettings.defaultBindings[.menu] == .preset(.contextMenu))
-        #expect(AppSettings.defaultBindings[.tv] == .preset(.appSwitcher))
-        #expect(AppSettings.defaultBindings[.microphone] == .hardwareFn)
-    }
-
     @Test func legacyActionJSONStillDecodesToSameActions() throws {
         let json = Data(#"{"menu":"contextMenu","tv":"appSwitcher"}"#.utf8)
         let decoded = try JSONDecoder().decode([String: ButtonAction].self, from: json)
         #expect(decoded["menu"] == .contextMenu)
         #expect(decoded["tv"] == .appSwitcher)
-    }
-
-    @Test func mouseRightClickBindingPersistsAndReloads() throws {
-        let suiteName = "XiaomiRemoteBridgeMacTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let saved = try JSONEncoder().encode([RemoteButton.menu.rawValue: ButtonAction.mouseRightClick])
-        defaults.set(saved, forKey: "buttonBindings")
-        let settings = AppSettings(defaults: defaults)
-
-        #expect(settings.action(for: .menu) == .mouseRightClick)
-        #expect(settings.action(for: .tv) == .appSwitcher)
-    }
-
-    @Test func customShortcutBindingPersistsAndMergesDefaults() throws {
-        let suiteName = "XiaomiRemoteBridgeMacTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let chord = KeyChord(keyCode: 35, keyLabel: "P", modifiers: [.command, .shift])
-        let saved: [String: ButtonBinding] = [
-            RemoteButton.menu.rawValue: .shortcut(chord),
-            RemoteButton.microphone.rawValue: .shortcut(chord),
-        ]
-        defaults.set(try JSONEncoder().encode(saved), forKey: "buttonBindingsV2")
-
-        let settings = AppSettings(defaults: defaults)
-        #expect(settings.binding(for: .menu) == .shortcut(chord))
-        #expect(settings.binding(for: .microphone) == .shortcut(chord))
-        #expect(settings.binding(for: .back) == .preset(.deleteBackward))
-        #expect(chord.displayName == "⇧⌘P")
     }
 
     @Test func heldCustomChordRetainsStateUntilReleaseDeliverySucceeds() {

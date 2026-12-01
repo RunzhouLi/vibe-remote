@@ -65,6 +65,14 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// launch; the next launch always rechecks it from scratch.
     private var suppressedHIDPermissionReminderForCurrentLaunch: HIDPermissionRequest?
     private var voiceFunctionKeyLatch = VoiceFunctionKeyLatch()
+    /// Bundle ID of the frontmost app, fed only by NSWorkspace activation. It is
+    /// the single app input to binding resolution.
+    private var frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    private var frontmostAppObserver: NSObjectProtocol?
+    /// The microphone binding the device-level F5 mapping currently matches. The
+    /// mic key dispatches from this, not from a fresh resolve, because the
+    /// mapping may only change while the key is up and no stream runs.
+    private var appliedVoiceBinding: ButtonBinding = .hardwareFn
     private var remoteVoiceKeyIsDown = false
     /// Recognises the RC003 voice-key double-click from independent HID and ATVV
     /// sources. Neither source delays or consumes the hold-to-talk path.
@@ -100,6 +108,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         }
         monitor.canAdoptDevice = { [weak self] in
             self?.prepareVoiceMappingForHIDAdoption() ?? false
+        }
+        monitor.bindingAtKeyDown = { [weak self] button in
+            guard let self else { return .preset(.disabled) }
+            return button == .microphone
+                ? self.appliedVoiceBinding
+                : self.settings.binding(for: button, app: self.frontmostBundleID)
         }
         return monitor
     }()
@@ -140,6 +154,16 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             hidStatus = "等待识别遥控器型号"
             voiceShortcutStatus = "等待识别遥控器型号"
             localMicBridge.setRemoteSourceReaderReady(false)
+            frontmostAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self else { return }
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                self.frontmostBundleID = app?.bundleIdentifier
+                self.reconcileVoiceBinding()
+            }
             bluetoothBridge.start()
         case .djiMic2:
             connectionStatus = djiMic2Status
@@ -180,6 +204,10 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         if let terminationObserver {
             NotificationCenter.default.removeObserver(terminationObserver)
             self.terminationObserver = nil
+        }
+        if let frontmostAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(frontmostAppObserver)
+            self.frontmostAppObserver = nil
         }
         started = false
         activeDeviceProfile = nil
@@ -349,6 +377,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         remoteVoiceKeyIsDown = edge == .down
         localMicBridge.noteRemoteSource(edge)
         handleBridgeToggleEdge(edge, source: .hid)
+        if edge == .up { reconcileVoiceBinding() }
     }
 
     private func handleBridgeToggleEdge(
@@ -717,6 +746,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         isStreaming = false
         endRemoteAudioDiagnosticsSession()
         localMicBridge.noteRemoteVoice(active: false)
+        reconcileVoiceBinding()
     }
 
     func bluetoothBridge(
@@ -770,21 +800,22 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
               let modelNumber = detectedXiaomiModelNumber,
               XiaomiRemoteVariant.detected(fromModelNumber: modelNumber) != nil
         else { return true }
-        let binding = settings.binding(for: .microphone)
-        if case .hardwareFn = binding {
-            // Keep the proven device-scoped F5→Fn path for the default voice
-            // behaviour. Custom microphone chords are injected from raw HID
-            // down/up edges instead, so restore this mapping first to avoid
-            // delivering both Fn and the chosen chord.
-        } else {
+        let binding = desiredVoiceBinding
+        guard case .hardwareFn = binding else {
+            // Custom microphone chords are injected from raw HID down/up edges,
+            // so F5→Fn must be gone before the injector may use the chord, or
+            // both Fn and the chord would be delivered.
             _ = voiceFunctionKeyLatch.transition(streaming: false)
             guard voiceFunctionMapper.prepareForCustom() else {
                 _ = fallBackToHardwareFn(reason: "live_mapping_audit_failed")
                 return false
             }
+            appliedVoiceBinding = binding
             voiceShortcutStatus = "语音键使用自定义快捷键：\(binding.displayName)"
             return true
         }
+        // Stop injecting the chord before F5 becomes Fn again.
+        appliedVoiceBinding = .hardwareFn
         let applied = voiceFunctionMapper.apply()
         guard !isStreaming else { return true }
         voiceShortcutStatus = applied
@@ -799,7 +830,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// proven hardware-Fn mode before ordinary HID reports can be consumed.
     private func prepareVoiceMappingForHIDAdoption() -> Bool {
         guard bridgeEnabled else { return true }
-        guard case .hardwareFn = settings.binding(for: .microphone) else {
+        guard case .hardwareFn = appliedVoiceBinding else {
             guard voiceFunctionMapper.prepareForCustom(requirePresentTarget: true) else {
                 return fallBackToHardwareFn(reason: "device_adoption_audit_failed")
             }
@@ -810,7 +841,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
 
     @discardableResult
     private func fallBackToHardwareFn(reason: String) -> Bool {
-        settings.setBinding(.hardwareFn, for: .microphone)
+        appliedVoiceBinding = .hardwareFn
         let reconciled = voiceFunctionMapper.apply()
         voiceShortcutStatus = reconciled
             ? "自定义语音键未通过安全校验；已恢复硬件 Fn"
@@ -821,49 +852,61 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         return reconciled
     }
 
-    @discardableResult
-    func setVoiceKeyBinding(_ binding: ButtonBinding) -> Bool {
-        guard VoiceBindingChangeGate.canChange(
-            isStreaming: isStreaming,
-            physicalKeyDown: remoteVoiceKeyIsDown
-        ) else {
-            voiceShortcutStatus = "语音键仍在按住或语音进行中；松开并结束后再修改"
-            return false
-        }
-        guard settings.binding(for: .microphone) != binding else { return true }
-
-        // Close the injector first. The gate above proves there is no live
-        // physical/custom hold to strand while the device mapping changes.
-        hidMonitor.stop()
-        settings.setBinding(binding, for: .microphone)
-        if case .hardwareFn = binding {
-        } else {
-            settings.customMappingEnabled = true
-        }
-        let accepted = applyVoiceFunctionMapping()
-        applyHIDSettings()
-        return accepted
+    /// A custom microphone binding needs the HID reader to inject it, so with
+    /// custom mapping off the device keeps the hardware Fn mapping.
+    private var desiredVoiceBinding: ButtonBinding {
+        settings.customMappingEnabled
+            ? settings.binding(for: .microphone, app: frontmostBundleID)
+            : .hardwareFn
     }
 
-    @discardableResult
-    func resetButtonBindings() -> Bool {
-        guard VoiceBindingChangeGate.canChange(
-            isStreaming: isStreaming,
-            physicalKeyDown: remoteVoiceKeyIsDown
-        ) else {
-            voiceShortcutStatus = "语音键仍在按住或语音进行中；结束后再恢复默认"
-            return false
+    /// Brings the device-level F5 mapping in line with the frontmost app's
+    /// microphone binding. While the key is held or a stream runs this does
+    /// nothing; key-up and stream-stop call it again.
+    private func reconcileVoiceBinding() {
+        guard desiredVoiceBinding != appliedVoiceBinding,
+              VoiceBindingChangeGate.canChange(
+                  isStreaming: isStreaming,
+                  physicalKeyDown: remoteVoiceKeyIsDown
+              )
+        else { return }
+        applyVoiceFunctionMapping()
+    }
+
+    /// `app == nil` edits the global layer.
+    func setBinding(_ binding: ButtonBinding, for button: RemoteButton, app bundleID: String?) {
+        settings.setBinding(binding, for: button, app: bundleID)
+        guard button == .microphone, binding != .hardwareFn, !settings.customMappingEnabled else {
+            reconcileVoiceBinding()
+            return
         }
-        hidMonitor.stop()
-        settings.resetBindings()
-        _ = applyVoiceFunctionMapping()
+        setCustomMappingEnabled(true)
+    }
+
+    func clearOverride(for button: RemoteButton, app bundleID: String) {
+        settings.clearOverride(for: button, app: bundleID)
+        reconcileVoiceBinding()
+    }
+
+    func removeAppLayer(_ bundleID: String) {
+        settings.removeAppLayer(bundleID)
+        reconcileVoiceBinding()
+    }
+
+    func resetBindings(app bundleID: String?) {
+        settings.resetBindings(app: bundleID)
+        reconcileVoiceBinding()
+    }
+
+    func setCustomMappingEnabled(_ enabled: Bool) {
+        settings.customMappingEnabled = enabled
+        reconcileVoiceBinding()
         applyHIDSettings()
-        return true
     }
 
     private func updateVoiceFunctionKeyState(streaming: Bool) {
-        guard case .hardwareFn = settings.binding(for: .microphone) else {
-            voiceShortcutStatus = "语音键使用自定义快捷键：\(settings.binding(for: .microphone).displayName)"
+        guard case .hardwareFn = appliedVoiceBinding else {
+            voiceShortcutStatus = "语音键使用自定义快捷键：\(appliedVoiceBinding.displayName)"
             return
         }
         guard let transition = voiceFunctionKeyLatch.transition(streaming: streaming) else { return }

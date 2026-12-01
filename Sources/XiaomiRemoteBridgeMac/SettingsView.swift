@@ -54,6 +54,8 @@ struct SettingsView: View {
     @ObservedObject var launchAtLogin: LaunchAtLoginManager
     @State private var selectedRemoteButton: RemoteButton = .ok
     @State private var recordingRemoteButton: RemoteButton?
+    /// `nil` edits the global layer.
+    @State private var bindingLayerApp: String?
     @State private var bridgeHelpPresented = false
     @State private var audioDiagnosticsExpanded = false
     @State private var localFnHelpExpanded = false
@@ -435,10 +437,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("启用 \(settings.xiaomiRemoteVariant.shortName) 自定义按键映射", isOn: Binding(
                     get: { settings.customMappingEnabled },
-                    set: { enabled in
-                        settings.customMappingEnabled = enabled
-                        model.applyHIDSettings()
-                    }
+                    set: { model.setCustomMappingEnabled($0) }
                 ))
                     statusRow("按键状态", value: model.hidStatus)
                     Text("优先独占 RC003；系统不允许独占时自动使用兼容监听，并只在遥控器原始报告附近拦截对应的系统按键，避免影响其他键盘。")
@@ -459,18 +458,16 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("按键动作")
-                                .font(.headline)
-                            Text("点击左侧按键定位；修改后自动保存。")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
+                        bindingLayerPicker
                         Spacer()
-                        Button("恢复默认") {
-                            if model.resetButtonBindings() {
-                                selectedRemoteButton = .ok
+                        if let app = bindingLayerApp {
+                            Button("移除应用层") {
+                                bindingLayerApp = nil
+                                model.removeAppLayer(app)
                             }
+                        }
+                        Button("恢复默认") {
+                            model.resetBindings(app: bindingLayerApp)
                         }
                     }
 
@@ -579,9 +576,12 @@ struct SettingsView: View {
                 }
                 Divider()
                 Button("录制自定义快捷键…") { recordingRemoteButton = button }
+                if let app = bindingLayerApp {
+                    Button("跟随全局") { model.clearOverride(for: button, app: app) }
+                }
             } label: {
                 HStack(spacing: 6) {
-                    Text(settings.binding(for: button).displayName).lineLimit(1)
+                    bindingLabel(button)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption2)
                         .foregroundColor(.secondary)
@@ -610,11 +610,54 @@ struct SettingsView: View {
     }
 
     private func setBinding(_ binding: ButtonBinding, for button: RemoteButton) {
-        if button == .microphone {
-            _ = model.setVoiceKeyBinding(binding)
+        model.setBinding(binding, for: button, app: bindingLayerApp)
+    }
+
+    @ViewBuilder
+    private func bindingLabel(_ button: RemoteButton) -> some View {
+        if let app = bindingLayerApp {
+            if let override = settings.bindingLayers.appOverrides[app]?[button] {
+                Text(override.displayName).lineLimit(1)
+            } else {
+                Text("跟随全局").lineLimit(1).foregroundColor(.secondary)
+            }
         } else {
-            settings.setBinding(binding, for: button)
+            Text(settings.binding(for: button, app: nil).displayName).lineLimit(1)
         }
+    }
+
+    private var bindingLayerPicker: some View {
+        Menu {
+            Button("所有应用") { bindingLayerApp = nil }
+            ForEach(
+                settings.bindingLayers.appOverrides.keys.map(AppIdentity.init).sorted { $0.name < $1.name }
+            ) { app in
+                Button { bindingLayerApp = app.id } label: { app.label }
+            }
+            Divider()
+            Menu("添加应用…") {
+                ForEach(addableApps) { app in
+                    Button {
+                        settings.addAppLayer(app.id)
+                        bindingLayerApp = app.id
+                    } label: { app.label }
+                }
+            }
+        } label: {
+            Text(bindingLayerApp.map { AppIdentity(bundleID: $0).name } ?? "所有应用")
+                .font(.headline)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private var addableApps: [AppIdentity] {
+        NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap(\.bundleIdentifier)
+            .filter { $0 != Bundle.main.bundleIdentifier && settings.bindingLayers.appOverrides[$0] == nil }
+            .map(AppIdentity.init)
+            .sorted { $0.name < $1.name }
     }
 
     private var permissionsTab: some View {
@@ -1172,6 +1215,31 @@ struct SettingsView: View {
                 .foregroundColor(.secondary)
         }
         .padding(.vertical, 2)
+    }
+}
+
+private struct AppIdentity: Identifiable {
+    let id: String
+    let name: String
+    let icon: NSImage?
+
+    init(bundleID: String) {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        id = bundleID
+        name = url?.deletingPathExtension().lastPathComponent ?? bundleID
+        icon = url.map { url in
+            let image = NSWorkspace.shared.icon(forFile: url.path)
+            image.size = NSSize(width: 16, height: 16)
+            return image
+        }
+    }
+
+    var label: some View {
+        Label {
+            Text(name)
+        } icon: {
+            if let icon { Image(nsImage: icon) }
+        }
     }
 }
 
