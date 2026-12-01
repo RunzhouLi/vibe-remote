@@ -397,6 +397,8 @@ final class HIDRemoteMonitor {
             voiceKeyIsDown = true
             onVoiceKeyEdge?(.down)
         } else if released.contains(voiceKeyUsage), voiceKeyIsDown {
+            // Logged so a firmware audio stop can be told apart from a real release.
+            AppLogger.shared.write("HID BUTTON up=microphone")
             voiceKeyIsDown = false
             onVoiceKeyEdge?(.up)
         }
