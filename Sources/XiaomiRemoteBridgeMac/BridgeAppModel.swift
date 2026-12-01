@@ -200,6 +200,8 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         applyHIDSettings()
     }
 
+    private var voiceStreamStartedAt: Date?
+
     func play(_ sound: FeedbackSound) {
         guard settings.soundEffectsEnabled else { return }
         sound.play()
@@ -849,12 +851,18 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         audioDiagnosticsRefreshController.beginActiveSession()
         updateVoiceFunctionKeyState(streaming: true)
         isStreaming = true
+        voiceStreamStartedAt = Date()
     }
 
     func bluetoothBridgeDidStopVoice(_ bridge: XiaomiBluetoothBridge) {
         guard settings.selectedDeviceProfile == .xiaomiRC003 else { return }
         updateVoiceFunctionKeyState(streaming: false)
         isStreaming = false
+        if let started = voiceStreamStartedAt, Date().timeIntervalSince(started) >= VoiceContinuation.firmwareLimit {
+            // The remote cut a long hold; this cue tells the user to press again.
+            play(.ready)
+        }
+        voiceStreamStartedAt = nil
         endRemoteAudioDiagnosticsSession()
         localMicBridge.noteRemoteVoice(active: false)
         reconcileVoiceBinding()

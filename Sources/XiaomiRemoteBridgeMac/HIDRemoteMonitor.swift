@@ -68,6 +68,10 @@ final class HIDRemoteMonitor {
     private var repeatTimers: [UInt16: DispatchSourceTimer] = [:]
     private var permissionMonitor: DispatchSourceTimer?
     private var voiceKeyIsDown = false
+    private var voiceKeyDownAt: TimeInterval?
+    /// Pending release of a held voice chord after the RC003 firmware cut a hold at
+    /// 60 s; pressing the key again before it runs continues the same recording.
+    private var voiceContinuation: DispatchWorkItem?
     private var heldVoiceChord = HeldKeyChordLatch()
     private var gestures = KeyGestureEngine()
     private var gestureDeadline: DispatchWorkItem?
@@ -420,6 +424,17 @@ final class HIDRemoteMonitor {
                 guard perform(gestures.keyUp(button, at: now)) else { return }
                 continue
             }
+            if heldVoiceChord.isHeld, let downAt = voiceKeyDownAt,
+               now - downAt >= VoiceContinuation.firmwareLimit {
+                let release = DispatchWorkItem { [weak self] in
+                    AppLogger.shared.write("VOICE CONTINUE expired")
+                    _ = self?.releaseHeldVoiceChord()
+                }
+                voiceContinuation = release
+                DispatchQueue.main.asyncAfter(deadline: .now() + VoiceContinuation.grace, execute: release)
+                AppLogger.shared.write("VOICE CONTINUE waiting")
+                continue
+            }
             guard releaseHeldVoiceChord() else {
                 failForLostAccessibility()
                 return
@@ -437,6 +452,14 @@ final class HIDRemoteMonitor {
                 continue
             }
             // Holding the microphone key is voice, so it never joins a gesture.
+            voiceKeyDownAt = now
+            if let continuation = voiceContinuation {
+                // The chord is still held from before the firmware cut: keep it.
+                continuation.cancel()
+                voiceContinuation = nil
+                AppLogger.shared.write("VOICE CONTINUE resumed")
+                continue
+            }
             let binding = voiceBindingAtKeyDown?() ?? .preset(.disabled)
             let delivered: Bool
             if case let .shortcut(chord) = binding {
@@ -553,7 +576,9 @@ final class HIDRemoteMonitor {
 
     @discardableResult
     private func releaseHeldVoiceChord() -> Bool {
-        heldVoiceChord.release { chord in
+        voiceContinuation?.cancel()
+        voiceContinuation = nil
+        return heldVoiceChord.release { chord in
             KeyboardInjector.send(chord, edge: .up)
         }
     }
