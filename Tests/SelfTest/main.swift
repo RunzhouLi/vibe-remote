@@ -1223,6 +1223,135 @@ if let defaults = UserDefaults(suiteName: rightClickSuite) {
     check(false, "mouse right-click binding persists and reloads via AppSettings")
 }
 
+// MARK: Key gestures
+
+do {
+    typealias Firing = KeyGestureEngine.Firing
+    let returnKey = ButtonBinding.preset(.returnKey)
+    let escape = ButtonBinding.preset(.escape)
+    let shiftTab = ButtonBinding.shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift))
+    let ctrlO = ButtonBinding.shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control))
+    let layer: [KeyTrigger: ButtonBinding] = [
+        .tap(.up): .preset(.arrowUp),
+        .tap(.ok): returnKey,
+        .hold(.ok): escape,
+        .tap(.back): .preset(.deleteBackward),
+        .doubleTap(.back): .preset(.playPause),
+        .tap(.menu): shiftTab,
+        .tap(.tv): ctrlO,
+        .chord(menuTV): .preset(.toggleMicrophone),
+    ]
+    let hold = KeyGestureEngine.holdThreshold
+    let window = KeyGestureEngine.doubleTapWindow
+
+    var engine = KeyGestureEngine()
+    check(
+        engine.keyDown(.up, at: 0) { layer } == [Firing(trigger: .tap(.up), binding: .preset(.arrowUp), canRepeat: true)] &&
+            engine.nextDeadline == nil &&
+            engine.keyUp(.up, at: 0.6) == [] && engine.tick(at: 1) == [],
+        "gestures: a tap-only key fires at key-down, may repeat, and schedules nothing"
+    )
+
+    engine = KeyGestureEngine()
+    let holdDown = engine.keyDown(.ok, at: 10) { layer }
+    let holdDeadline = engine.nextDeadline
+    let holdEarly = engine.tick(at: 10 + hold - 0.01)
+    let holdFired = engine.tick(at: 10 + hold)
+    check(
+        holdDown == [] && holdDeadline == 10 + hold && holdEarly == [] &&
+            holdFired == [Firing(trigger: .hold(.ok), binding: escape, canRepeat: false)] &&
+            engine.keyUp(.ok, at: 11) == [] && engine.nextDeadline == nil,
+        "gestures: holding a key with a hold binding fires the hold once at the threshold and no tap"
+    )
+    _ = engine.keyDown(.ok, at: 20) { layer }
+    check(
+        engine.keyUp(.ok, at: 20.2) == [Firing(trigger: .tap(.ok), binding: returnKey, canRepeat: false)] &&
+            engine.nextDeadline == nil && engine.tick(at: 21) == [],
+        "gestures: a short press of a key with a hold binding fires its tap on release"
+    )
+
+    engine = KeyGestureEngine()
+    _ = engine.keyDown(.back, at: 0) { layer }
+    let firstUp = engine.keyUp(.back, at: 0.1)
+    let windowDeadline = engine.nextDeadline
+    check(
+        firstUp == [] && windowDeadline == 0.1 + window &&
+            engine.keyDown(.back, at: 0.1 + window - 0.01) { layer } ==
+            [Firing(trigger: .doubleTap(.back), binding: .preset(.playPause), canRepeat: false)] &&
+            engine.keyUp(.back, at: 0.5) == [] && engine.tick(at: 2) == [],
+        "gestures: a second press inside the window fires the double tap and no tap"
+    )
+    _ = engine.keyDown(.back, at: 3) { layer }
+    _ = engine.keyUp(.back, at: 3.1)
+    check(
+        engine.tick(at: 3.1 + window - 0.01) == [] &&
+            engine.tick(at: 3.1 + window) == [Firing(trigger: .tap(.back), binding: .preset(.deleteBackward), canRepeat: false)] &&
+            engine.nextDeadline == nil,
+        "gestures: a single press of a key with a double tap fires its tap when the window closes"
+    )
+
+    for (first, second) in [(RemoteButton.menu, RemoteButton.tv), (.tv, .menu)] {
+        engine = KeyGestureEngine()
+        let firstDown = engine.keyDown(first, at: 0) { layer }
+        let chord = engine.keyDown(second, at: 0.05) { layer }
+        check(
+            firstDown == [] &&
+                chord == [Firing(trigger: .chord(menuTV), binding: .preset(.toggleMicrophone), canRepeat: false)] &&
+                engine.keyUp(first, at: 0.2) == [] && engine.keyUp(second, at: 0.3) == [] &&
+                engine.tick(at: 5) == [] && engine.nextDeadline == nil,
+            "gestures: \(first.shortLabel) then \(second.shortLabel) fires the chord once and neither key's own tap"
+        )
+    }
+    engine = KeyGestureEngine()
+    _ = engine.keyDown(.menu, at: 0) { layer }
+    let plainWhileMenuHeld = engine.keyDown(.up, at: 0.1) { layer }
+    check(
+        plainWhileMenuHeld == [Firing(trigger: .tap(.up), binding: .preset(.arrowUp), canRepeat: true)] &&
+            engine.keyUp(.menu, at: 0.2) == [Firing(trigger: .tap(.menu), binding: shiftTab, canRepeat: false)],
+        "gestures: a chord member alone taps on release, and other keys stay immediate meanwhile"
+    )
+    _ = engine.keyDown(.menu, at: 1) { layer }
+    _ = engine.keyUp(.menu, at: 1.1)
+    check(
+        engine.keyDown(.tv, at: 1.2) { layer } == [] &&
+            engine.keyUp(.tv, at: 1.3) == [Firing(trigger: .tap(.tv), binding: ctrlO, canRepeat: false)],
+        "gestures: a partner pressed after the first key is released is no chord"
+    )
+
+    engine = KeyGestureEngine()
+    var resolutions = 0
+    _ = engine.keyDown(.menu, at: 0) {
+        resolutions += 1
+        return layer
+    }
+    let latched = engine.keyDown(.tv, at: 0.05) {
+        resolutions += 1
+        return [:]
+    }
+    check(
+        resolutions == 1 && latched.map(\.trigger) == [.chord(menuTV)],
+        "gestures: the layer is resolved at the first key-down and latched for the gesture"
+    )
+    _ = engine.keyUp(.menu, at: 0.1)
+    _ = engine.keyUp(.tv, at: 0.1)
+    let fresh = engine.keyDown(.ok, at: 1) {
+        resolutions += 1
+        return [.tap(.ok): escape]
+    }
+    check(
+        fresh == [Firing(trigger: .tap(.ok), binding: escape, canRepeat: true)] && resolutions == 2,
+        "gestures: a new gesture resolves the layer again"
+    )
+
+    engine = KeyGestureEngine()
+    _ = engine.keyDown(.ok, at: 0) { layer }
+    engine.reset()
+    check(
+        engine.nextDeadline == nil && engine.tick(at: 5) == [] && engine.keyUp(.ok, at: 5) == [],
+        "gestures: reset drops a gesture in flight without firing it"
+    )
+}
+
 // MARK: Local Mac-keyboard Fn microphone arbitration
 
 var localArbiter = LocalMicArbiter()
