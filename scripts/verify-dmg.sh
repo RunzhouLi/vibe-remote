@@ -142,7 +142,7 @@ test "$(sips -g pixelHeight "$APP/Contents/Resources/RC003-remote-photo.png" | t
 unzip -Z1 "$SOURCE_ZIP" > "$ZIP_LIST"
 for required in \
   "$SOURCE_ROOT/Package.swift" \
-  "$SOURCE_ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift" \
+  "$SOURCE_ROOT/Sources/XiaomiRemoteBridgeMac/UI/Main/MainView.swift" \
   "$SOURCE_ROOT/Tests/SelfTest/main.swift" \
   "$SOURCE_ROOT/scripts/build-dmg.sh" \
   "$SOURCE_ROOT/Resources/XiaomiRemoteBridgeMac.entitlements" \

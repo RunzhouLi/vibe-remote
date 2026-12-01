@@ -21,19 +21,19 @@ enum XiaomiRemoteBridgeMacApp {
 private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = BridgeAppModel()
     private var statusItem: NSStatusItem?
-    private var settingsWindowController: NSWindowController?
+    private var mainWindowController: NSWindowController?
     private var setupWindowController: NSWindowController?
     private var subscriptions = Set<AnyCancellable>()
     private var terminationSignalSources: [DispatchSourceSignal] = []
+    private var shownIcon = ""
 
-    private let connectionItem = NSMenuItem(title: "正在初始化蓝牙", action: nil, keyEquivalent: "")
-    private let audioItem = NSMenuItem(title: "未选择语音输出设备", action: nil, keyEquivalent: "")
-    private let hidItem = NSMenuItem(title: "按键映射未启用", action: nil, keyEquivalent: "")
-    private let bridgeStatusItem = NSMenuItem(title: "桥接已启用", action: nil, keyEquivalent: "")
-    private let bridgeToggleItem = NSMenuItem(title: "停用桥接", action: nil, keyEquivalent: "")
-    private let reconnectItem = NSMenuItem(title: "立即重新连接", action: nil, keyEquivalent: "")
-    private let systemInputItem = NSMenuItem(title: "切换默认输入", action: nil, keyEquivalent: "")
-    private let inputSwitchHUD = TransientHUD()
+    /// The single next action when something is wrong; hidden otherwise.
+    private let nextActionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let nextActionSeparator = NSMenuItem.separator()
+    private let remoteMicItem = NSMenuItem(title: "麦克风：遥控器", action: nil, keyEquivalent: "")
+    private let computerMicItem = NSMenuItem(title: "麦克风：电脑", action: nil, keyEquivalent: "")
+    private let pauseItem = NSMenuItem(title: "暂停遥控器", action: nil, keyEquivalent: "")
+    private let hud = TransientHUD()
     private lazy var inputToggleHotKey = GlobalHotKey { [weak self] in
         self?.toggleSystemInput()
     }
@@ -75,57 +75,39 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        model.refreshPermissionGrants()
         refreshMenuStatus()
-        systemInputItem.title = "切换默认输入（当前：\(model.currentSystemInputName ?? "无")）"
     }
 
     func applicationShouldHandleReopen(
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
-        showSettings()
+        showMain()
         return true
     }
 
     private func configureStatusItem() {
         // squareLength keeps the menu-bar footprint as small as macOS allows.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
-            button.toolTip = "Vibe Remote"
-            if let image = NSImage(
-                systemSymbolName: "dot.radiowaves.left.and.right",
-                accessibilityDescription: "小米遥控器"
-            ) {
-                image.isTemplate = true
-                button.image = image
-            } else {
-                button.title = "小米遥控器"
-            }
-        }
-
-        connectionItem.isEnabled = false
-        audioItem.isEnabled = false
-        hidItem.isEnabled = false
-        bridgeStatusItem.isEnabled = false
-
-        bridgeToggleItem.target = self
-        bridgeToggleItem.action = #selector(toggleBridge)
-        reconnectItem.target = self
-        reconnectItem.action = #selector(reconnect)
-        systemInputItem.target = self
-        systemInputItem.action = #selector(toggleSystemInput)
+        item.button?.toolTip = "Vibe Remote"
+        nextActionItem.target = self
+        nextActionItem.action = #selector(performNextAction)
+        remoteMicItem.target = self
+        remoteMicItem.action = #selector(useRemoteMicrophone)
+        computerMicItem.target = self
+        computerMicItem.action = #selector(useComputerMicrophone)
+        pauseItem.target = self
+        pauseItem.action = #selector(toggleBridge)
         let menu = NSMenu()
         menu.delegate = self
-        menu.addItem(connectionItem)
-        menu.addItem(audioItem)
-        menu.addItem(hidItem)
-        menu.addItem(bridgeStatusItem)
+        menu.addItem(nextActionItem)
+        menu.addItem(nextActionSeparator)
+        menu.addItem(remoteMicItem)
+        menu.addItem(computerMicItem)
         menu.addItem(.separator())
-        menu.addItem(bridgeToggleItem)
-        menu.addItem(reconnectItem)
-        menu.addItem(systemInputItem)
-        menu.addItem(menuItem("打开设置…", action: #selector(showSettings)))
-        menu.addItem(menuItem("显示日志", action: #selector(showLog)))
+        menu.addItem(pauseItem)
+        menu.addItem(menuItem("打开 Vibe Remote…", action: #selector(showMain)))
         menu.addItem(.separator())
         menu.addItem(menuItem("退出", action: #selector(quit)))
         item.menu = menu
@@ -139,33 +121,11 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     }
 
     private func observeModel() {
-        Publishers.CombineLatest4(
-            model.$connectionStatus,
-            model.$audioStatus,
-            model.$hidStatus,
-            model.$isStreaming
-        )
-        .receive(on: RunLoop.main)
-        .sink { [weak self] _ in
-            self?.refreshMenuStatus()
-        }
-        .store(in: &subscriptions)
-
-        model.$bridgeRuntimeStatus
-            .combineLatest(model.$bridgeEnabled)
+        model.objectWillChange
+            .merge(with: model.settings.objectWillChange)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.refreshMenuStatus()
-            }
-        .store(in: &subscriptions)
-
-        model.settings.$selectedDeviceProfile
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.refreshMenuStatus()
-            }
-        .store(in: &subscriptions)
+            .sink { [weak self] _ in self?.refreshMenuStatus() }
+            .store(in: &subscriptions)
 
         model.settings.$inputToggleHotKey
             .removeDuplicates()
@@ -196,56 +156,102 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     private func refreshMenuStatus() {
         let isRC003 = model.settings.selectedDeviceProfile == .xiaomiRC003
-        connectionItem.title = model.connectionStatus
-        audioItem.title = isRC003
-            ? (model.isStreaming ? "语音中" : model.audioStatus)
-            : "音频由 macOS 系统输入管理"
-        hidItem.title = isRC003 ? model.hidStatus : "DJI Mic 2 无应用按键映射"
-        bridgeStatusItem.title = isRC003 ? model.bridgeRuntimeStatus : "RC003 桥接未运行"
-        bridgeToggleItem.title = model.bridgeEnabled ? "停用桥接" : "启用桥接"
-        bridgeToggleItem.isHidden = !isRC003
-        reconnectItem.isHidden = !isRC003
-        let symbol: String
-        if !isRC003 {
-            symbol = "mic"
-        } else if !model.bridgeEnabled {
-            symbol = "pause.circle"
-        } else if model.isStreaming {
-            symbol = "mic.fill"
-        } else {
-            symbol = "dot.radiowaves.left.and.right"
+        let snapshot = model.snapshot
+        let health = isRC003 ? BridgeHealth(snapshot) : .ready
+        switch health {
+        case .ready:
+            nextActionItem.title = ""
+        case .paused:
+            nextActionItem.title = "恢复遥控器"
+        case .attention(let step), .broken(let step):
+            nextActionItem.title = "\(step.problemTitle(voiceChannel: snapshot.voiceChannel)) · " +
+                step.fixTitle(voiceChannel: snapshot.voiceChannel)
         }
-        statusItem?.button?.image = NSImage(
-            systemSymbolName: symbol,
-            accessibilityDescription: isRC003
-                ? (model.bridgeEnabled
-                    ? (model.isStreaming ? "小米遥控器语音中" : "小米遥控器")
-                    : "小米遥控器桥接已停用")
-                : "DJI Mic 2 系统输入"
-        )
+        nextActionItem.isHidden = health == .ready
+        nextActionSeparator.isHidden = health == .ready
+        let canSwitchMicrophone = isRC003 && snapshot.voiceChannel == .inUse
+        remoteMicItem.isHidden = !canSwitchMicrophone
+        computerMicItem.isHidden = !canSwitchMicrophone
+        remoteMicItem.state = model.systemInputIsVoice ? .on : .off
+        computerMicItem.state = model.systemInputIsVoice ? .off : .on
+        pauseItem.isHidden = !isRC003
+        pauseItem.title = model.bridgeEnabled ? "暂停遥控器" : "恢复遥控器"
+        setIcon(health)
     }
 
-    @objc private func reconnect() {
-        model.reconnect()
+    /// Ready and talking use the native monochrome glyph; the other states
+    /// change both shape and color so they read apart at a glance.
+    private func setIcon(_ health: BridgeHealth) {
+        let (symbol, color): (String, Color?) = {
+            switch health {
+            case .ready: return (model.isStreaming ? "mic.fill" : "dot.radiowaves.left.and.right", nil)
+            case .paused: return ("pause.circle", Palette.paused)
+            case .attention: return ("exclamationmark.circle.fill", Palette.attention)
+            case .broken: return ("xmark.circle.fill", Palette.broken)
+            }
+        }()
+        guard shownIcon != symbol else { return }
+        shownIcon = symbol
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Vibe Remote")
+        guard let color, #available(macOS 12.0, *) else {
+            image?.isTemplate = true
+            statusItem?.button?.image = image
+            return
+        }
+        let colored = image?.withSymbolConfiguration(.init(paletteColors: [NSColor(color)]))
+        colored?.isTemplate = false
+        statusItem?.button?.image = colored
+    }
+
+    @objc private func performNextAction() {
+        switch BridgeHealth(model.snapshot) {
+        case .ready:
+            break
+        case .paused:
+            model.setBridgeEnabled(true, source: "menu")
+        case .attention(.tryIt):
+            showSetup()
+        case .attention(let step), .broken(let step):
+            model.fix(step)
+        }
+    }
+
+    @objc private func useRemoteMicrophone() {
+        model.setMicrophoneIsRemote(true)
+    }
+
+    @objc private func useComputerMicrophone() {
+        model.setMicrophoneIsRemote(false)
     }
 
     @objc private func toggleSystemInput() {
-        inputSwitchHUD.show(model.toggleSystemInput() ?? "没有可切换的输入设备")
+        guard let name = model.toggleSystemInput() else {
+            model.play(.error)
+            hud.show("没有可切换的麦克风")
+            return
+        }
+        model.play(.ready)
+        hud.show(model.systemInputIsVoice ? "麦克风：遥控器" : "麦克风：电脑（\(name)）")
     }
 
     @objc private func toggleBridge() {
         model.toggleBridgeEnabled(source: "menu")
     }
 
-    @objc private func showSettings() {
-        if settingsWindowController == nil {
-            settingsWindowController = makeSettingsWindowController()
+    @objc private func showMain() {
+        if mainWindowController == nil {
+            let controller = makeWindowController(
+                MainView(model: model) { [weak self] in self?.showSetup() },
+                size: NSSize(width: 760, height: 680),
+                resizable: true
+            )
+            controller.window?.minSize = NSSize(width: 720, height: 640)
+            controller.window?.setFrameAutosaveName("VibeRemoteMain")
+            mainWindowController = controller
         }
-        guard let windowController = settingsWindowController,
-              let window = windowController.window else { return }
-        windowController.showWindow(nil)
+        mainWindowController?.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        mainWindowController?.window?.makeKeyAndOrderFront(nil)
     }
 
     private func showSetup() {
@@ -261,18 +267,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         setupWindowController?.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         setupWindowController?.window?.makeKeyAndOrderFront(nil)
-    }
-
-    private func makeSettingsWindowController() -> NSWindowController {
-        let controller = makeWindowController(
-            SettingsView(model: model),
-            size: NSSize(width: 800, height: 650),
-            resizable: true
-        )
-        controller.window?.minSize = NSSize(width: 800, height: 650)
-        controller.window?.setFrameAutosaveName("XiaomiRemoteBridgeSettings")
-        controller.window?.center()
-        return controller
     }
 
     private func makeWindowController<Content: View>(
@@ -319,12 +313,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         // can still schedule an off-screen layout pass; once AppKit enters a bad
         // sizing cycle, merely hiding the window does not stop the CPU spin.
         closingWindow.contentViewController = nil
-        if closingWindow === settingsWindowController?.window { settingsWindowController = nil }
+        if closingWindow === mainWindowController?.window { mainWindowController = nil }
         if closingWindow === setupWindowController?.window { setupWindowController = nil }
-    }
-
-    @objc private func showLog() {
-        model.openLogFolder()
     }
 
     @objc private func quit() {

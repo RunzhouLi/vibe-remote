@@ -213,7 +213,7 @@ enum ButtonBinding: Codable, Equatable {
         switch self {
         case let .preset(action): return action.displayName
         case let .shortcut(chord): return chord.displayName
-        case .hardwareFn: return "硬件 Fn（默认语音）"
+        case .hardwareFn: return "按住说话"
         }
     }
 

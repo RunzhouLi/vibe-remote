@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// Everyday switches as full rows; the technical controls stay folded away
+/// under 诊断.
+struct SettingsTab: View {
+    @ObservedObject var model: BridgeAppModel
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var launchAtLogin: LaunchAtLoginManager
+    @State private var recordingHotKey = false
+    @State private var diagnosticsExpanded = false
+
+    init(model: BridgeAppModel) {
+        self.model = model
+        settings = model.settings
+        launchAtLogin = model.launchAtLoginManager
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 0) {
+                    SwitchRow(title: "提示音", isOn: settings.soundEffectsEnabled) {
+                        settings.soundEffectsEnabled = $0
+                        model.play(.ready)
+                    }
+                    Divider().padding(.leading, 18)
+                    SwitchRow(title: "登录时启动", isOn: settings.launchAtLoginEnabled) {
+                        model.setLaunchAtLoginEnabled($0)
+                    }
+                    if launchAtLogin.requiresApproval {
+                        Button("在系统设置里允许") { launchAtLogin.openLoginItemsSettings() }
+                            .buttonStyle(QuietButtonStyle())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, 14)
+                    }
+                    if settings.selectedDeviceProfile == .xiaomiRC003 {
+                        Divider().padding(.leading, 18)
+                        SwitchRow(title: "遥控器作为电脑麦克风", isOn: settings.voiceDeviceIsSystemInput) {
+                            model.setVoiceDeviceIsSystemInput($0)
+                        }
+                        Divider().padding(.leading, 18)
+                        hotKeyRow
+                        Divider().padding(.leading, 18)
+                        SwitchRow(title: "双击 🎤 暂停遥控器", isOn: settings.doubleClickToggleEnabled) {
+                            model.setDoubleClickToggleEnabled($0)
+                        }
+                    }
+                }
+                .card()
+
+                DisclosureGroup("诊断", isExpanded: $diagnosticsExpanded) {
+                    DiagnosticsSection(model: model)
+                        .padding(.top, 12)
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Palette.muted)
+                .padding(.horizontal, 4)
+            }
+            .padding(.bottom, 8)
+        }
+        .onAppear { model.refreshLaunchAtLoginStatus() }
+    }
+
+    private var hotKeyRow: some View {
+        Button { recordingHotKey = true } label: {
+            HStack {
+                Text("切换麦克风快捷键")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Palette.ink)
+                Spacer()
+                Text(settings.inputToggleHotKey?.displayName ?? "未设置")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundColor(Palette.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Palette.background))
+                    .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $recordingHotKey) {
+            ShortcutRecorderView(
+                title: "切换麦克风快捷键",
+                onCancel: { recordingHotKey = false },
+                onClear: {
+                    settings.inputToggleHotKey = nil
+                    recordingHotKey = false
+                },
+                onRecord: { chord in
+                    settings.inputToggleHotKey = chord
+                    recordingHotKey = false
+                }
+            )
+        }
+    }
+}

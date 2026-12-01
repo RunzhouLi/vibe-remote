@@ -100,13 +100,11 @@ struct SwitchRow: View {
 struct CardBackground: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Palette.card)
-            )
+            .background(Palette.card)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Palette.line, lineWidth: 1)
+                    .strokeBorder(Palette.line, lineWidth: 1)
             )
     }
 }

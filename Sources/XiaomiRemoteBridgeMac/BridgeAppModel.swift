@@ -6,9 +6,6 @@ import Foundation
 final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     let settings = AppSettings()
     let launchAtLoginManager = LaunchAtLoginManager.shared
-    /// Read-only cross-platform catalog. Phase 0 deliberately does not feed
-    /// this into the live RC003/DJI adapter selection or connection path.
-    let deviceProfileCatalog = DeviceProfileCatalog.loadBundled()
 
     @Published private(set) var connectionStatus = "正在初始化蓝牙"
     @Published private(set) var bluetoothState = BluetoothBridgeState.stopped
@@ -767,17 +764,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
 
     func openLogFolder() {
         NSWorkspace.shared.activateFileViewerSelecting([AppLogger.shared.logURL])
-    }
-
-    func openProjectFolder() {
-        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-        var candidate = executable.deletingLastPathComponent()
-        if candidate.path.contains(".app/Contents/MacOS") {
-            candidate.deleteLastPathComponent()
-            candidate.deleteLastPathComponent()
-            candidate.deleteLastPathComponent()
-        }
-        NSWorkspace.shared.open(candidate)
     }
 
     func openSoundInputSettings() {

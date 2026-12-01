@@ -29,13 +29,6 @@ OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" "$OUTPUT"
 
 python3 "$ROOT/scripts/validate-device-profiles.py"
 
-if rg -q 'bottomSettingsCardHeight|BottomSettingsCardHeightKey|reportBottomCardHeight' \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift"; then
-  print -u2 "FAIL SettingsView contains the retired bottom-card layout feedback path"
-  exit 1
-fi
-print "PASS SettingsView bottom-card layout is state-feedback free"
-
 UI_DIR="$ROOT/Sources/XiaomiRemoteBridgeMac/UI"
 if [ "$(rg -c 'NSImage\(contentsOf:' "$ROOT/Sources/XiaomiRemoteBridgeMac")" != "$UI_DIR/RemotePhoto.swift:1" ]; then
   print -u2 "FAIL bundled remote images must load only in RemoteImageCatalog"
@@ -45,22 +38,24 @@ if ! rg -Fq 'RemoteImageCatalog.image(for:' "$UI_DIR/RemotePhoto.swift"; then
   print -u2 "FAIL RemotePhoto does not use the process-lifetime remote image cache"
   exit 1
 fi
-if ! rg -Fq 'RemoteImageCatalog.prewarm()' "$UI_DIR/Onboarding/SetupView.swift"; then
-  print -u2 "FAIL SetupView does not prewarm the remote image cache before body evaluation"
-  exit 1
-fi
+for window_root in "$UI_DIR/Onboarding/SetupView.swift" "$UI_DIR/Main/MainView.swift"; do
+  if ! rg -Fq 'RemoteImageCatalog.prewarm()' "$window_root"; then
+    print -u2 "FAIL ${window_root:t} does not prewarm the remote image cache before body evaluation"
+    exit 1
+  fi
+done
 print "PASS UI performs no synchronous remote-image decoding from view bodies"
 
-SETTINGS_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/SettingsView.swift"
+SETTINGS_SOURCE="$UI_DIR/Main/DiagnosticsSection.swift"
 if rg -Fq '启用 (settings.xiaomiRemoteVariant.shortName)' "$SETTINGS_SOURCE"; then
-  print -u2 "FAIL SettingsView renders the Xiaomi variant expression as literal text"
+  print -u2 "FAIL Diagnostics renders the Xiaomi variant expression as literal text"
   exit 1
 fi
 if ! rg -Fq '启用 \(settings.xiaomiRemoteVariant.shortName) 自定义按键映射' "$SETTINGS_SOURCE"; then
-  print -u2 "FAIL SettingsView does not interpolate the detected Xiaomi variant name"
+  print -u2 "FAIL Diagnostics does not interpolate the detected Xiaomi variant name"
   exit 1
 fi
-print "PASS SettingsView interpolates the detected Xiaomi variant name"
+print "PASS Diagnostics interpolates the detected Xiaomi variant name"
 
 BLUETOOTH_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/XiaomiBluetoothBridge.swift"
 for required_model_gate in \
@@ -78,16 +73,17 @@ print "PASS Xiaomi BLE initialization fails closed until a supported model numbe
 
 APP_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/XiaomiRemoteBridgeMacApp.swift"
 if ! rg -q 'hostingController\.sizingOptions = \[\]' "$APP_SOURCE"; then
-  print -u2 "FAIL settings host can feed SwiftUI preferred size back into the AppKit window"
+  print -u2 "FAIL window host can feed SwiftUI preferred size back into the AppKit window"
   exit 1
 fi
 if ! rg -q 'func windowWillClose' "$APP_SOURCE" || \
    ! rg -q 'closingWindow\.contentViewController = nil' "$APP_SOURCE" || \
-   ! rg -q 'settingsWindowController = nil' "$APP_SOURCE"; then
-  print -u2 "FAIL closing Settings does not destroy the hidden SwiftUI observation tree"
+   ! rg -q 'mainWindowController = nil' "$APP_SOURCE" || \
+   ! rg -q 'setupWindowController = nil' "$APP_SOURCE"; then
+  print -u2 "FAIL closing a window does not destroy the hidden SwiftUI observation tree"
   exit 1
 fi
-print "PASS Settings window has one-way sizing and releases its hidden SwiftUI tree"
+print "PASS Windows have one-way sizing and releases its hidden SwiftUI tree"
 
 if rg -q '1\.0 / 25\.0|A 25 Hz UI snapshot' \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/BridgeAppModel.swift"; then
