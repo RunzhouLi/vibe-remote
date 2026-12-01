@@ -2219,6 +2219,96 @@ check(
     "DJI Mic 2 identity: rejects lookalikes and unrelated microphones"
 )
 
+// MARK: - Guided setup state machine
+
+let setupComplete = BridgeSnapshot(
+    remoteReady: true,
+    keyMappingEnabled: true,
+    inputMonitoringGranted: true,
+    accessibilityGranted: true,
+    voiceChannel: .inUse,
+    voiceTestPassed: true,
+    bridgePaused: false
+)
+let firstLaunch = BridgeSnapshot(
+    remoteReady: false,
+    keyMappingEnabled: true,
+    inputMonitoringGranted: false,
+    accessibilityGranted: false,
+    voiceChannel: .missing,
+    voiceTestPassed: false,
+    bridgePaused: false
+)
+check(
+    SetupStep.next(from: firstLaunch) == .remote &&
+        SetupStep.pending(from: firstLaunch) == [.remote, .listen, .inject, .voiceChannel, .tryIt],
+    "setup: a first launch walks every step in order, starting with the remote"
+)
+var remoteOnly = firstLaunch
+remoteOnly.remoteReady = true
+remoteOnly.accessibilityGranted = true
+check(
+    SetupStep.next(from: remoteOnly) == .listen &&
+        !SetupStep.pending(from: remoteOnly).contains(.inject),
+    "setup: satisfied steps are skipped, the first unsatisfied one is next"
+)
+check(
+    SetupStep.next(from: setupComplete) == nil &&
+        !SetupStep.shouldOpenSetup(for: setupComplete) &&
+        BridgeHealth(setupComplete) == .ready,
+    "setup: everything in place means no next step, no setup window, and a ready state"
+)
+var mappingOff = setupComplete
+mappingOff.keyMappingEnabled = false
+mappingOff.inputMonitoringGranted = false
+mappingOff.accessibilityGranted = false
+check(
+    SetupStep.next(from: mappingOff) == nil,
+    "setup: with key mapping off, missing key permissions are not a problem"
+)
+var asleep = setupComplete
+asleep.remoteReady = false
+check(
+    !SetupStep.shouldOpenSetup(for: asleep) && BridgeHealth(asleep) == .attention(.remote),
+    "setup: a remote that is away only needs attention and never reopens setup"
+)
+var revoked = asleep
+revoked.accessibilityGranted = false
+check(
+    SetupStep.shouldOpenSetup(for: revoked) && BridgeHealth(revoked) == .broken(.inject),
+    "setup: a lost permission reopens setup and the home problem is that permission, ahead of the remote"
+)
+var paused = setupComplete
+paused.bridgePaused = true
+var pausedAndBroken = paused
+pausedAndBroken.voiceChannel = .available
+check(
+    BridgeHealth(paused) == .paused && BridgeHealth(pausedAndBroken) == .broken(.voiceChannel),
+    "setup: paused shows as paused unless something essential is broken"
+)
+var untested = setupComplete
+untested.voiceTestPassed = false
+check(
+    SetupStep.shouldOpenSetup(for: untested) && BridgeHealth(untested) == .attention(.tryIt),
+    "setup: an unproven voice chain keeps the setup open until the test passes"
+)
+check(
+    VoiceChannelState(selectedDeviceName: "BlackHole 2ch", deviceNames: ["BlackHole 2ch"]) == .inUse &&
+        VoiceChannelState(selectedDeviceName: "MacBook Speakers", deviceNames: ["MacBook Speakers", "BlackHole 2ch"]) == .available &&
+        VoiceChannelState(selectedDeviceName: nil, deviceNames: ["MacBook Speakers"]) == .missing,
+    "setup: the voice channel is in use, available to adopt, or missing"
+)
+func speechLevel(rms: Double?, age: TimeInterval?) -> AudioLevelSnapshot {
+    AudioLevelSnapshot(rmsDBFS: rms, peakDBFS: rms, bufferCount: 1, sampleCount: 160, lastActivityAge: age)
+}
+check(
+    SetupStep.heardSpeech(speechLevel(rms: -25, age: 0.1)) &&
+        !SetupStep.heardSpeech(speechLevel(rms: -60, age: 0.1)) &&
+        !SetupStep.heardSpeech(speechLevel(rms: -25, age: 5)) &&
+        !SetupStep.heardSpeech(.empty),
+    "setup: only recent remote audio above the noise floor counts as speech"
+)
+
 print("RESULT passed=\(passed) failed=\(failed)")
 if failed > 0 {
     exit(1)

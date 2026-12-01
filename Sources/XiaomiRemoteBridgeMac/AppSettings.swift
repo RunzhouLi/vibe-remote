@@ -89,6 +89,7 @@ final class AppSettings: ObservableObject {
         static let doubleClickToggleEnabled = "doubleClickToggleEnabled"
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
         static let soundEffectsEnabled = "soundEffectsEnabled"
+        static let voiceTestPassed = "voiceTestPassed"
     }
 
     private let defaults: UserDefaults
@@ -143,6 +144,11 @@ final class AppSettings: ObservableObject {
 
     @Published var soundEffectsEnabled: Bool {
         didSet { defaults.set(soundEffectsEnabled, forKey: Keys.soundEffectsEnabled) }
+    }
+
+    /// Set once the guided setup heard real speech from the remote.
+    @Published var voiceTestPassed: Bool {
+        didSet { defaults.set(voiceTestPassed, forKey: Keys.voiceTestPassed) }
     }
 
     /// Keep the voice device (the selected voice output's loopback input) as the
@@ -208,6 +214,7 @@ final class AppSettings: ObservableObject {
         soundEffectsEnabled = defaults.object(forKey: Keys.soundEffectsEnabled) == nil
             ? true
             : defaults.bool(forKey: Keys.soundEffectsEnabled)
+        voiceTestPassed = defaults.bool(forKey: Keys.voiceTestPassed)
         voiceDeviceIsSystemInput = defaults.object(forKey: Keys.voiceDeviceIsSystemInput) == nil
             ? true
             : defaults.bool(forKey: Keys.voiceDeviceIsSystemInput)

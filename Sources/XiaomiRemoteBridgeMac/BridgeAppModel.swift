@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreAudio
 import Foundation
 
 final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
@@ -10,6 +11,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     let deviceProfileCatalog = DeviceProfileCatalog.loadBundled()
 
     @Published private(set) var connectionStatus = "正在初始化蓝牙"
+    @Published private(set) var bluetoothState = BluetoothBridgeState.stopped
+    @Published private(set) var inputMonitoringGranted = HIDRemoteMonitor.isInputMonitoringGranted
+    @Published private(set) var accessibilityGranted = KeyboardInjector.isAccessibilityTrusted
+    /// Whether the system default input is the voice channel, i.e. whether
+    /// apps hear the remote or the Mac's own microphone.
+    @Published private(set) var systemInputIsVoice = false
     @Published private(set) var hidStatus = "按键映射未启用"
     @Published private(set) var audioStatus = "未选择语音输出设备"
     @Published private(set) var isStreaming = false
@@ -125,9 +132,76 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     }
 
     init() {
-        CoreAudioDeviceCatalog.observeDeviceList { [weak self] in
+        CoreAudioDeviceCatalog.observe(kAudioHardwarePropertyDevices) { [weak self] in
             self?.handleAudioDeviceListChange()
         }
+        CoreAudioDeviceCatalog.observe(kAudioHardwarePropertyDefaultInputDevice) { [weak self] in
+            self?.refreshSystemInput()
+        }
+        refreshSystemInput()
+    }
+
+    var snapshot: BridgeSnapshot {
+        BridgeSnapshot(
+            remoteReady: bluetoothState.isReady,
+            keyMappingEnabled: settings.customMappingEnabled,
+            inputMonitoringGranted: inputMonitoringGranted,
+            accessibilityGranted: accessibilityGranted,
+            voiceChannel: VoiceChannelState(
+                selectedDeviceName: audioDevices.first { $0.uid == settings.selectedAudioDeviceUID }?.name,
+                deviceNames: audioDevices.map(\.name)
+            ),
+            voiceTestPassed: settings.voiceTestPassed,
+            bridgePaused: !bridgeEnabled
+        )
+    }
+
+    /// The one fix behind each setup step, shared by the setup window, the
+    /// home card and the menu bar.
+    func fix(_ step: SetupStep) {
+        switch step {
+        case .remote:
+            openURL("x-apple.systempreferences:com.apple.BluetoothSettings")
+        case .listen:
+            requestInputMonitoringPermission()
+        case .inject:
+            requestAccessibilityPermission()
+        case .voiceChannel:
+            guard snapshot.voiceChannel == .available else {
+                openURL("https://existential.audio/blackhole/")
+                return
+            }
+            useVoiceChannel()
+        case .tryIt, .done:
+            break
+        }
+    }
+
+    /// Routes the remote's speech into the voice channel and makes it the
+    /// system microphone.
+    func useVoiceChannel() {
+        guard let device = audioDevices.first(where: { VoiceChannelState.isVoiceChannel(name: $0.name) })
+        else { return }
+        settings.selectedAudioDeviceUID = device.uid
+        settings.voiceDeviceIsSystemInput = true
+        applyAudioSettings()
+    }
+
+    /// Reads both key-mapping grants. macOS applies a new grant only to a
+    /// freshly opened HID manager, so the moment both are back the pipeline is
+    /// reopened in-process; the user never has to relaunch.
+    func refreshPermissionGrants() {
+        let wasMissing = !(inputMonitoringGranted && accessibilityGranted)
+        let input = HIDRemoteMonitor.isInputMonitoringGranted
+        let accessibility = KeyboardInjector.isAccessibilityTrusted
+        if inputMonitoringGranted != input { inputMonitoringGranted = input }
+        if accessibilityGranted != accessibility { accessibilityGranted = accessibility }
+        guard wasMissing, input, accessibility,
+              settings.selectedDeviceProfile == .xiaomiRC003,
+              settings.customMappingEnabled
+        else { return }
+        AppLogger.shared.write("HID PERMISSIONS restored restart=in_process")
+        applyHIDSettings()
     }
 
     func play(_ sound: FeedbackSound) {
@@ -260,6 +334,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             : "未选择语音输出设备或设备不可用"
         localMicBridge.refreshReadiness()
         claimSystemInputIfNeeded()
+        refreshSystemInput()
     }
 
     // MARK: System default input
@@ -277,6 +352,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// Switches the system default input between the voice device and the
     /// fallback. Returns the new input's name, or `nil` when nothing switched.
     func toggleSystemInput() -> String? {
+        defer { refreshSystemInput() }
         refreshAudioDevices()
         let current = CoreAudioDeviceCatalog.defaultInputDeviceUID()
         guard let target = SystemInputPolicy.toggleTarget(
@@ -287,6 +363,18 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             builtInUID: CoreAudioDeviceCatalog.builtInInputUID()
         ) else { return nil }
         return setSystemInput(target, replacing: current)
+    }
+
+    /// Points apps at the remote (`true`) or the Mac's own microphone.
+    func setMicrophoneIsRemote(_ remote: Bool) {
+        guard remote != systemInputIsVoice else { return }
+        _ = toggleSystemInput()
+    }
+
+    private func refreshSystemInput() {
+        let uid = CoreAudioDeviceCatalog.defaultInputDeviceUID()
+        let isVoice = uid != nil && uid == settings.selectedAudioDeviceUID
+        if systemInputIsVoice != isVoice { systemInputIsVoice = isVoice }
     }
 
     private func handleAudioDeviceListChange() {
@@ -751,9 +839,11 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     }
 
     private func openPrivacyPane(_ pane: String) {
-        guard let url = URL(
-            string: "x-apple.systempreferences:com.apple.preference.security?\(pane)"
-        ) else { return }
+        openURL("x-apple.systempreferences:com.apple.preference.security?\(pane)")
+    }
+
+    private func openURL(_ string: String) {
+        guard let url = URL(string: string) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -762,6 +852,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         didChange state: BluetoothBridgeState
     ) {
         guard settings.selectedDeviceProfile == .xiaomiRC003 else { return }
+        bluetoothState = state
         if case .ready = state {
             // Keep the model reported during this connection's service discovery.
         } else {
@@ -862,6 +953,9 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         let snapshot = audioPathDiagnostics.snapshot()
         guard snapshot != audioPathSnapshot else { return }
         audioPathSnapshot = snapshot
+        guard !settings.voiceTestPassed, SetupStep.heardSpeech(snapshot.decoded) else { return }
+        settings.voiceTestPassed = true
+        AppLogger.shared.write("SETUP voice_test passed")
     }
 
     @discardableResult

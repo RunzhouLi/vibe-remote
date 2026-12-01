@@ -62,10 +62,14 @@ enum CoreAudioDeviceCatalog {
         }?.uid
     }
 
-    /// Calls `onChange` on the main queue whenever devices appear or disappear.
-    static func observeDeviceList(_ onChange: @escaping () -> Void) {
+    /// Calls `onChange` on the main queue whenever a system audio property
+    /// changes, such as the device list or the default input.
+    static func observe(
+        _ selector: AudioObjectPropertySelector,
+        onChange: @escaping () -> Void
+    ) {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )

@@ -23,6 +23,11 @@ enum BluetoothBridgeState: Equatable {
         case .failed(let reason): return reason
         }
     }
+
+    var isReady: Bool {
+        guard case .ready = self else { return false }
+        return true
+    }
 }
 
 protocol XiaomiBluetoothBridgeDelegate: AnyObject {
