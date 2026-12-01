@@ -21,6 +21,7 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppLogger.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/TestTone.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AudioPathDiagnostics.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/SystemInputPolicy.swift" \
   "$ROOT/Tests/SelfTest/main.swift" \
   -o "$OUTPUT"
 OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" "$OUTPUT"

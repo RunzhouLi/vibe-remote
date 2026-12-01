@@ -80,6 +80,9 @@ final class AppSettings: ObservableObject {
         static let selectedAudioDeviceUID = "selectedAudioDeviceUID"
         static let customMappingEnabled = "customMappingEnabled"
         static let buttonBindingLayers = "buttonBindingLayers"
+        static let voiceDeviceIsSystemInput = "voiceDeviceIsSystemInput"
+        static let fallbackInputUID = "fallbackInputUID"
+        static let inputToggleHotKey = "inputToggleHotKey"
         static let peripheralIdentifier = "peripheralIdentifier"
         static let localFnMicEnabled = "localFnMicEnabled"
         static let localMicInputUID = "localMicInputUID"
@@ -137,6 +140,24 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(launchAtLoginEnabled, forKey: Keys.launchAtLoginEnabled) }
     }
 
+    /// Keep the voice device (the selected voice output's loopback input) as the
+    /// system default input, reclaiming it at launch and whenever it appears.
+    @Published var voiceDeviceIsSystemInput: Bool {
+        didSet { defaults.set(voiceDeviceIsSystemInput, forKey: Keys.voiceDeviceIsSystemInput) }
+    }
+
+    /// The last non-voice default input, restored by the input toggle.
+    @Published var fallbackInputUID: String {
+        didSet { defaults.set(fallbackInputUID, forKey: Keys.fallbackInputUID) }
+    }
+
+    /// `nil` disables the global input-toggle hotkey.
+    @Published var inputToggleHotKey: KeyChord? {
+        didSet { defaults.set(try? JSONEncoder().encode(inputToggleHotKey), forKey: Keys.inputToggleHotKey) }
+    }
+
+    static let defaultInputToggleHotKey = KeyChord(keyCode: 46, keyLabel: "M", modifiers: [.control, .option])
+
     @Published private(set) var bindingLayers: ButtonBindingLayers {
         didSet {
             guard let data = try? JSONEncoder().encode(bindingLayers) else { return }
@@ -179,6 +200,13 @@ final class AppSettings: ObservableObject {
         launchAtLoginEnabled = defaults.object(forKey: Keys.launchAtLoginEnabled) == nil
             ? true
             : defaults.bool(forKey: Keys.launchAtLoginEnabled)
+        voiceDeviceIsSystemInput = defaults.object(forKey: Keys.voiceDeviceIsSystemInput) == nil
+            ? true
+            : defaults.bool(forKey: Keys.voiceDeviceIsSystemInput)
+        fallbackInputUID = defaults.string(forKey: Keys.fallbackInputUID) ?? ""
+        inputToggleHotKey = defaults.data(forKey: Keys.inputToggleHotKey)
+            .map { try? JSONDecoder().decode(KeyChord?.self, from: $0) }
+            ?? Self.defaultInputToggleHotKey
         bindingLayers = defaults.data(forKey: Keys.buttonBindingLayers)
             .flatMap { try? JSONDecoder().decode(ButtonBindingLayers.self, from: $0) }
             ?? .defaults

@@ -56,6 +56,7 @@ struct SettingsView: View {
     @State private var recordingRemoteButton: RemoteButton?
     /// `nil` edits the global layer.
     @State private var bindingLayerApp: String?
+    @State private var recordingInputHotKey = false
     @State private var bridgeHelpPresented = false
     @State private var audioDiagnosticsExpanded = false
     @State private var localFnHelpExpanded = false
@@ -289,6 +290,31 @@ struct SettingsView: View {
                     .frame(width: 52, alignment: .trailing)
             }
             statusRow("音频状态", value: model.audioStatus)
+            Toggle("语音设备作为系统默认输入", isOn: Binding(
+                get: { settings.voiceDeviceIsSystemInput },
+                set: { model.setVoiceDeviceIsSystemInput($0) }
+            ))
+            HStack {
+                Text("切换默认输入")
+                Spacer()
+                Button(settings.inputToggleHotKey?.displayName ?? "未设置") {
+                    recordingInputHotKey = true
+                }
+            }
+            .sheet(isPresented: $recordingInputHotKey) {
+                ShortcutRecorderView(
+                    title: "切换默认输入",
+                    onCancel: { recordingInputHotKey = false },
+                    onClear: {
+                        settings.inputToggleHotKey = nil
+                        recordingInputHotKey = false
+                    },
+                    onRecord: { chord in
+                        settings.inputToggleHotKey = chord
+                        recordingInputHotKey = false
+                    }
+                )
+            }
             HStack {
                 Button("刷新音频设备") { model.refreshAudioDevices() }
                 Link("获取 BlackHole", destination: URL(string: "https://existential.audio/blackhole/")!)
@@ -493,7 +519,7 @@ struct SettingsView: View {
         .padding(4)
         .sheet(item: $recordingRemoteButton) { button in
             ShortcutRecorderView(
-                button: button,
+                title: "设置\(button.displayName)",
                 onCancel: { recordingRemoteButton = nil },
                 onClear: {
                     setBinding(.preset(.disabled), for: button)

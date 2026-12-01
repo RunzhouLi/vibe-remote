@@ -91,11 +91,9 @@ final class LocalMicrophoneCapture {
         isCapturing && engine?.isRunning == true
     }
 
-    /// Starts capture for `session`. Pass `nil` for `inputDeviceID` to follow the
-    /// current system default input device; pass a concrete id to pin a specific
-    /// input.
+    /// Starts capture for `session` from `inputDeviceID`.
     @discardableResult
-    func start(inputDeviceID: AudioDeviceID?, gainDB: Double, session: UInt64) -> Bool {
+    func start(inputDeviceID: AudioDeviceID, gainDB: Double, session: UInt64) -> Bool {
         stop()
         lastError = nil
         self.gainDB = gainDB
@@ -104,24 +102,21 @@ final class LocalMicrophoneCapture {
         let engine = AVAudioEngine()
         let input = engine.inputNode
 
-        if let inputDeviceID {
-            guard let unit = input.audioUnit else {
-                lastError = "input_unit_unavailable"
-                return false
-            }
-            var deviceID = inputDeviceID
-            let status = AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_CurrentDevice,
-                kAudioUnitScope_Global,
-                0,
-                &deviceID,
-                UInt32(MemoryLayout<AudioDeviceID>.size)
-            )
-            guard status == noErr else {
-                lastError = "input_device_select_failed"
-                return false
-            }
+        guard let unit = input.audioUnit else {
+            lastError = "input_unit_unavailable"
+            return false
+        }
+        var deviceID = inputDeviceID
+        guard AudioUnitSetProperty(
+            unit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &deviceID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        ) == noErr else {
+            lastError = "input_device_select_failed"
+            return false
         }
 
         let inputFormat = input.inputFormat(forBus: 0)

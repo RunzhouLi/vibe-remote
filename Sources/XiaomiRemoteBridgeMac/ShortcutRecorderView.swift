@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ShortcutRecorderView: View {
-    let button: RemoteButton
+    let title: String
     let onCancel: () -> Void
     let onClear: () -> Void
     let onRecord: (KeyChord) -> Void
@@ -13,7 +13,7 @@ struct ShortcutRecorderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("设置\(button.displayName)")
+            Text(title)
                 .font(.title3.weight(.semibold))
             Text("直接按下一个单键，或按住 Command、Control、Option、Shift 后再按一个键。")
                 .foregroundColor(.secondary)
@@ -40,7 +40,7 @@ struct ShortcutRecorderView: View {
                 .foregroundColor(.secondary)
 
             HStack {
-                Button("禁用这个按键", action: onClear)
+                Button("禁用", action: onClear)
                 Spacer()
                 Button("取消", action: onCancel)
             }

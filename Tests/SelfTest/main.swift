@@ -40,6 +40,54 @@ private func catalogFixture(id: String, status: String = "implemented") -> Strin
     """
 }
 
+let voiceUID = "BlackHole2ch_UID"
+let allInputs: Set<String> = [voiceUID, "BuiltInMic", "USBMic"]
+check(
+    SystemInputPolicy.toggleTarget(
+        current: "USBMic", voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+    ) == voiceUID &&
+        SystemInputPolicy.toggleTarget(
+            current: nil, voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+        ) == voiceUID &&
+        SystemInputPolicy.toggleTarget(
+            current: "USBMic", voiceUID: voiceUID, fallbackUID: "", availableUIDs: ["USBMic"], builtInUID: nil
+        ) == nil,
+    "input toggle switches any other input to the voice device, and does nothing when it is missing"
+)
+check(
+    SystemInputPolicy.toggleTarget(
+        current: voiceUID, voiceUID: voiceUID, fallbackUID: "USBMic", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+    ) == "USBMic" &&
+        SystemInputPolicy.toggleTarget(
+            current: voiceUID, voiceUID: voiceUID, fallbackUID: "USBMic", availableUIDs: [voiceUID, "BuiltInMic"], builtInUID: "BuiltInMic"
+        ) == "BuiltInMic" &&
+        SystemInputPolicy.toggleTarget(
+            current: voiceUID, voiceUID: voiceUID, fallbackUID: voiceUID, availableUIDs: allInputs, builtInUID: "BuiltInMic"
+        ) == "BuiltInMic" &&
+        SystemInputPolicy.toggleTarget(
+            current: voiceUID, voiceUID: voiceUID, fallbackUID: "", availableUIDs: [voiceUID], builtInUID: nil
+        ) == nil,
+    "input toggle leaves the voice device for the fallback, else the built-in mic, never the voice device itself"
+)
+check(
+    SystemInputPolicy.localMicInput(
+        defaultUID: voiceUID, voiceUID: voiceUID, fallbackUID: "USBMic", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+    ) == "USBMic" &&
+        SystemInputPolicy.localMicInput(
+            defaultUID: voiceUID, voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+        ) == "BuiltInMic" &&
+        SystemInputPolicy.localMicInput(
+            defaultUID: "USBMic", voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+        ) == "USBMic" &&
+        AudioLoopGuard.rejection(
+            resolvedInputUID: SystemInputPolicy.localMicInput(
+                defaultUID: voiceUID, voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
+            ),
+            outputUID: voiceUID
+        ) == nil,
+    "local Fn mic following the system default never captures the voice device it feeds"
+)
+
 let versionOne = ATVVCapabilities.parse(Data([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]))
 check(
     versionOne?.version == 0x0100 &&
@@ -777,6 +825,9 @@ if let defaults = UserDefaults(suiteName: suiteName) {
     check(
         settings.bindingLayers == .defaults &&
             settings.customMappingEnabled &&
+            settings.voiceDeviceIsSystemInput &&
+            settings.fallbackInputUID.isEmpty &&
+            settings.inputToggleHotKey == KeyChord(keyCode: 46, keyLabel: "M", modifiers: [.control, .option]) &&
             settings.selectedDeviceProfile == .xiaomiRC003 &&
             settings.xiaomiRemoteVariant == .rc003Pro &&
             settings.localFnMicEnabled &&
@@ -787,15 +838,19 @@ if let defaults = UserDefaults(suiteName: suiteName) {
     settings.xiaomiRemoteVariant = .arn9
     settings.localFnMicEnabled = false
     settings.launchAtLoginEnabled = false
+    settings.inputToggleHotKey = nil
+    settings.fallbackInputUID = "USBMic"
     let reloaded = AppSettings(defaults: defaults)
     check(
-        reloaded.selectedDeviceProfile == .djiMic2 &&
+        reloaded.inputToggleHotKey == nil &&
+            reloaded.fallbackInputUID == "USBMic" &&
+            reloaded.selectedDeviceProfile == .djiMic2 &&
             reloaded.xiaomiRemoteVariant == .arn9 &&
             !reloaded.xiaomiRemoteVariant.mappableButtons.contains(.tv) &&
             !reloaded.localFnMicEnabled &&
             !reloaded.launchAtLoginEnabled &&
             MacDeviceProfile.allCases == [.xiaomiRC003, .djiMic2],
-        "Mac device selector and login-start preference persist"
+        "Mac device selector, login-start, fallback input, and a cleared input hotkey persist"
     )
     defaults.removePersistentDomain(forName: suiteName)
 } else {

@@ -19,13 +19,8 @@ enum CoreAudioDeviceCatalog {
     }
 
     /// UID of the current system default input device, or `nil` if none is set.
-    /// Read only — the app never changes the system default input.
     static func defaultInputDeviceUID() -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var address = defaultInputAddress
         var deviceID = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(
@@ -38,6 +33,54 @@ enum CoreAudioDeviceCatalog {
         ) == noErr, deviceID != 0 else { return nil }
         return stringProperty(deviceID, selector: kAudioDevicePropertyDeviceUID)
     }
+
+    @discardableResult
+    static func setDefaultInputDevice(uid: String) -> Bool {
+        guard var deviceID = inputDevices().first(where: { $0.uid == uid })?.id else { return false }
+        var address = defaultInputAddress
+        return AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &deviceID
+        ) == noErr
+    }
+
+    static func builtInInputUID() -> String? {
+        inputDevices().first { device in
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyTransportType,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var transport: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(device.id, &address, 0, nil, &size, &transport) == noErr &&
+                transport == kAudioDeviceTransportTypeBuiltIn
+        }?.uid
+    }
+
+    /// Calls `onChange` on the main queue whenever devices appear or disappear.
+    static func observeDeviceList(_ onChange: @escaping () -> Void) {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            .main
+        ) { _, _ in onChange() }
+    }
+
+    private static let defaultInputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
 
     private static func devices(scope: AudioObjectPropertyScope) -> [AudioDeviceInfo] {
         var address = AudioObjectPropertyAddress(

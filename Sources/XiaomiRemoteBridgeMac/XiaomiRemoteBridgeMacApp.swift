@@ -32,6 +32,11 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private let bridgeStatusItem = NSMenuItem(title: "桥接已启用", action: nil, keyEquivalent: "")
     private let bridgeToggleItem = NSMenuItem(title: "停用桥接", action: nil, keyEquivalent: "")
     private let reconnectItem = NSMenuItem(title: "立即重新连接", action: nil, keyEquivalent: "")
+    private let systemInputItem = NSMenuItem(title: "切换默认输入", action: nil, keyEquivalent: "")
+    private let inputSwitchHUD = TransientHUD()
+    private lazy var inputToggleHotKey = GlobalHotKey { [weak self] in
+        self?.toggleSystemInput()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installTerminationSignalHandlers()
@@ -71,6 +76,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshMenuStatus()
+        systemInputItem.title = "切换默认输入（当前：\(model.currentSystemInputName ?? "无")）"
     }
 
     func applicationShouldHandleReopen(
@@ -106,6 +112,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         bridgeToggleItem.action = #selector(toggleBridge)
         reconnectItem.target = self
         reconnectItem.action = #selector(reconnect)
+        systemInputItem.target = self
+        systemInputItem.action = #selector(toggleSystemInput)
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(connectionItem)
@@ -115,6 +123,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         menu.addItem(.separator())
         menu.addItem(bridgeToggleItem)
         menu.addItem(reconnectItem)
+        menu.addItem(systemInputItem)
         menu.addItem(menuItem("打开设置…", action: #selector(showSettings)))
         menu.addItem(menuItem("显示日志", action: #selector(showLog)))
         menu.addItem(.separator())
@@ -157,6 +166,15 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
                 self?.refreshMenuStatus()
             }
         .store(in: &subscriptions)
+
+        model.settings.$inputToggleHotKey
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] chord in
+                guard let self, !self.inputToggleHotKey.register(chord) else { return }
+                AppLogger.shared.write("INPUT HOTKEY register_failed")
+            }
+            .store(in: &subscriptions)
 
         model.$pendingHIDPermissionReminder
             .removeDuplicates()
@@ -241,6 +259,10 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     @objc private func reconnect() {
         model.reconnect()
+    }
+
+    @objc private func toggleSystemInput() {
+        inputSwitchHUD.show(model.toggleSystemInput() ?? "没有可切换的输入设备")
     }
 
     @objc private func toggleBridge() {

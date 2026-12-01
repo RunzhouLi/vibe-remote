@@ -29,6 +29,9 @@ final class LocalMicrophoneBridge {
     var flushOutput: (() -> Void)?
     /// Current output device UID + running state, read from `VirtualAudioOutput`.
     var outputContextProvider: (() -> OutputContext)?
+    /// The remembered non-voice system input, used when the system default is
+    /// the voice device itself.
+    var fallbackInputUIDProvider: (() -> String)?
     /// Current voice gain (dB) snapshot, applied to captured samples.
     var gainProvider: (() -> Double)?
     /// Human-readable status for the Settings UI (already de-identified).
@@ -232,12 +235,9 @@ final class LocalMicrophoneBridge {
             return
         }
 
-        let deviceID: AudioDeviceID?
-        if inputUID.isEmpty {
-            deviceID = nil
-        } else if let found = CoreAudioDeviceCatalog.inputDevices().first(where: { $0.uid == inputUID }) {
-            deviceID = found.id
-        } else {
+        guard let resolvedUID = resolvedInputUID(),
+              let device = CoreAudioDeviceCatalog.inputDevices().first(where: { $0.uid == resolvedUID })
+        else {
             apply(arbiter.handle(.setReady(false)), reason: "input_missing")
             AppLogger.shared.write("LOCAL MIC START aborted=inputMissing")
             updateReadiness()
@@ -246,7 +246,7 @@ final class LocalMicrophoneBridge {
 
         let gain = gainProvider?() ?? 0
         let session = router.begin()
-        if capture.start(inputDeviceID: deviceID, gainDB: gain, session: session) {
+        if capture.start(inputDeviceID: device.id, gainDB: gain, session: session) {
             status = "兼容 Mac 键盘 Fn：本机麦克风采集中（松开 Fn 结束）"
             startLivenessTimer()
             AppLogger.shared.write("LOCAL MIC CAPTURE start source=\(inputUID.isEmpty ? "default" : "selected")")
@@ -359,10 +359,17 @@ final class LocalMicrophoneBridge {
     }
 
     private func resolvedInputUID() -> String? {
-        if inputUID.isEmpty {
-            return CoreAudioDeviceCatalog.defaultInputDeviceUID()
+        let availableUIDs = Set(CoreAudioDeviceCatalog.inputDevices().map(\.uid))
+        guard inputUID.isEmpty else {
+            return availableUIDs.contains(inputUID) ? inputUID : nil
         }
-        return CoreAudioDeviceCatalog.inputDevices().contains { $0.uid == inputUID } ? inputUID : nil
+        return SystemInputPolicy.localMicInput(
+            defaultUID: CoreAudioDeviceCatalog.defaultInputDeviceUID(),
+            voiceUID: outputContextProvider?().deviceUID ?? "",
+            fallbackUID: fallbackInputUIDProvider?() ?? "",
+            availableUIDs: availableUIDs,
+            builtInUID: CoreAudioDeviceCatalog.builtInInputUID()
+        )
     }
 
     private func statusText(for block: LocalMicBlock?) -> String {

@@ -124,6 +124,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         [weak self] in self?.refreshAudioPathSnapshot()
     }
 
+    init() {
+        CoreAudioDeviceCatalog.observeDeviceList { [weak self] in
+            self?.handleAudioDeviceListChange()
+        }
+    }
+
     func reconcileLaunchAtLogin() {
         launchAtLoginManager.apply(desiredEnabled: settings.launchAtLoginEnabled)
     }
@@ -248,6 +254,65 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             ? "可发送测试音"
             : "未选择语音输出设备或设备不可用"
         localMicBridge.refreshReadiness()
+        claimSystemInputIfNeeded()
+    }
+
+    // MARK: System default input
+
+    var currentSystemInputName: String? {
+        let uid = CoreAudioDeviceCatalog.defaultInputDeviceUID()
+        return CoreAudioDeviceCatalog.inputDevices().first { $0.uid == uid }?.name
+    }
+
+    func setVoiceDeviceIsSystemInput(_ enabled: Bool) {
+        settings.voiceDeviceIsSystemInput = enabled
+        claimSystemInputIfNeeded()
+    }
+
+    /// Switches the system default input between the voice device and the
+    /// fallback. Returns the new input's name, or `nil` when nothing switched.
+    func toggleSystemInput() -> String? {
+        refreshAudioDevices()
+        let current = CoreAudioDeviceCatalog.defaultInputDeviceUID()
+        guard let target = SystemInputPolicy.toggleTarget(
+            current: current,
+            voiceUID: settings.selectedAudioDeviceUID,
+            fallbackUID: settings.fallbackInputUID,
+            availableUIDs: Set(audioInputDevices.map(\.uid)),
+            builtInUID: CoreAudioDeviceCatalog.builtInInputUID()
+        ) else { return nil }
+        return setSystemInput(target, replacing: current)
+    }
+
+    private func handleAudioDeviceListChange() {
+        let voiceWasPresent = audioInputDevices.contains { $0.uid == settings.selectedAudioDeviceUID }
+        refreshAudioDevices()
+        guard !voiceWasPresent else { return }
+        claimSystemInputIfNeeded()
+    }
+
+    private func claimSystemInputIfNeeded() {
+        let voiceUID = settings.selectedAudioDeviceUID
+        let current = CoreAudioDeviceCatalog.defaultInputDeviceUID()
+        guard activeDeviceProfile == .xiaomiRC003,
+              settings.voiceDeviceIsSystemInput,
+              current != voiceUID,
+              audioInputDevices.contains(where: { $0.uid == voiceUID })
+        else { return }
+        _ = setSystemInput(voiceUID, replacing: current)
+    }
+
+    private func setSystemInput(_ uid: String, replacing current: String?) -> String? {
+        if let current, current != settings.selectedAudioDeviceUID {
+            settings.fallbackInputUID = current
+        }
+        guard CoreAudioDeviceCatalog.setDefaultInputDevice(uid: uid) else {
+            AppLogger.shared.write("SYSTEM INPUT set_failed")
+            return nil
+        }
+        let isVoice = uid == settings.selectedAudioDeviceUID
+        AppLogger.shared.write("SYSTEM INPUT set voice=\(isVoice)")
+        return audioInputDevices.first { $0.uid == uid }?.name
     }
 
     // MARK: Local Mac-keyboard Fn microphone compatibility
@@ -265,6 +330,9 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
                 deviceUID: output?.uid ?? "",
                 isRunning: output?.isRunning ?? false
             )
+        }
+        localMicBridge.fallbackInputUIDProvider = { [weak self] in
+            self?.settings.fallbackInputUID ?? ""
         }
         localMicBridge.gainProvider = { [weak self] in
             self?.settings.gainDB ?? 0
