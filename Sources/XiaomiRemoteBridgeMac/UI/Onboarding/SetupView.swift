@@ -90,13 +90,16 @@ struct SetupView: View {
         case .tryIt:
             StepLayout(title: "按住遥控器上的 🎤\n说一句话") {
                 VStack(spacing: 28) {
-                    RemotePhoto(
-                        variant: settings.xiaomiRemoteVariant,
-                        width: 200,
-                        visibleHeight: 0.2,
-                        highlighted: [.microphone],
-                        highlightColor: model.isStreaming ? Palette.ok : Palette.accent
-                    )
+                    VStack(spacing: 6) {
+                        MicWaves(active: model.isStreaming)
+                        RemotePhoto(
+                            variant: settings.xiaomiRemoteVariant,
+                            width: 200,
+                            visibleHeight: 0.2,
+                            highlighted: [.microphone],
+                            highlightColor: model.isStreaming ? Palette.ok : Palette.accent
+                        )
+                    }
                     LevelMeter(level: model.audioPathSnapshot.decoded.meterValue)
                 }
             }
@@ -205,6 +208,42 @@ private struct StepSymbol: View {
 }
 
 /// Twelve bars lit by the remote's decoded speech level.
+/// Sound waves rising from the remote's top edge, where its microphone sits
+/// (measured: about 20 dB louder at the top end than at the bottom).
+private struct MicWaves: View {
+    let active: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<3) { index in
+                Arc(radius: CGFloat(14 + index * 11))
+                    .stroke(active ? Palette.ok : Palette.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .opacity(active && pulse ? 1 - Double(index) * 0.25 : 0.35 + Double(2 - index) * 0.15)
+            }
+        }
+        .frame(width: 80, height: 40, alignment: .bottom)
+        .animation(active ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true) : .default, value: pulse)
+        .onAppear { pulse = true }
+    }
+
+    private struct Arc: Shape {
+        let radius: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.addArc(
+                    center: CGPoint(x: rect.midX, y: rect.maxY),
+                    radius: radius,
+                    startAngle: .degrees(-140),
+                    endAngle: .degrees(-40),
+                    clockwise: false
+                )
+            }
+        }
+    }
+}
+
 struct LevelMeter: View {
     let level: Double
 

@@ -25,6 +25,11 @@ enum ATVVProtocol {
         }
         return Data([0x0D])
     }
+
+    /// RC003 (v1.0) accepts a bare MIC_EXTEND; without it the remote ends a long
+    /// hold with AUDIO_STOP reason 0x08 (transfer timeout) after about a minute.
+    static let microphoneExtend = Data([0x0E])
+    static let extendInterval: TimeInterval = 10
 }
 
 struct ATVVCapabilities: Equatable {

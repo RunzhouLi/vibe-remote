@@ -137,6 +137,7 @@ final class XiaomiBluetoothBridge: NSObject {
     private var microphoneOpened = false
     private var sessionID: UInt8 = 0
     private var lastStopAt: Date?
+    private var extendTimer: Timer?
     private var voiceControlEdgeTracker = RemoteVoiceControlEdgeTracker()
     /// Runtime voice gate. When false (bridge runtime disabled) the BLE link and
     /// its state observation stay live, but the remote must not open the
@@ -341,6 +342,8 @@ final class XiaomiBluetoothBridge: NSObject {
     }
 
     private func resetSession() {
+        extendTimer?.invalidate()
+        extendTimer = nil
         if streaming {
             streaming = false
             delegate?.bluetoothBridgeDidStopVoice(self)
@@ -536,6 +539,7 @@ final class XiaomiBluetoothBridge: NSObject {
         case 0x00:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
             observeVoiceControl(active: false)
+            AppLogger.shared.write("ATVV AUDIO_STOP reason=\(bytes.count >= 2 ? String(format: "%02x", bytes[1]) : "none")")
             stopStreaming()
         case 0x0A:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
@@ -556,12 +560,19 @@ final class XiaomiBluetoothBridge: NSObject {
         lastStopAt = nil
         guard !streaming else { return }
         streaming = true
+        // Keep a long hold alive past the remote's ~60 s transfer timeout.
+        extendTimer = Timer.scheduledTimer(withTimeInterval: ATVVProtocol.extendInterval, repeats: true) { [weak self] _ in
+            self?.write(ATVVProtocol.microphoneExtend)
+            AppLogger.shared.write("ATVV MIC_EXTEND")
+        }
         delegate?.bluetoothBridgeDidStartVoice(self)
         AppLogger.shared.write("ATVV STREAM START session=\(sessionID)")
     }
 
     private func stopStreaming() {
         guard streaming else { return }
+        extendTimer?.invalidate()
+        extendTimer = nil
         streaming = false
         accumulator.reset()
         pendingSync = nil
