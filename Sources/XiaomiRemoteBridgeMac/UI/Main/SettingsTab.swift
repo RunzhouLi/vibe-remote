@@ -40,6 +40,8 @@ struct SettingsTab: View {
                             model.setVoiceDeviceIsSystemInput($0)
                         }
                         Divider().padding(.leading, 18)
+                        graceRow
+                        Divider().padding(.leading, 18)
                         hotKeyRow
                         Divider().padding(.leading, 18)
                         SwitchRow(title: "双击 🎤 暂停遥控器", isOn: settings.doubleClickToggleEnabled) {
@@ -60,6 +62,27 @@ struct SettingsTab: View {
             .padding(.bottom, 8)
         }
         .onAppear { model.refreshLaunchAtLoginStatus() }
+    }
+
+    /// The remote stops listening at 1 minute; this is how long it waits for
+    /// the user to press again and keep talking.
+    private var graceRow: some View {
+        HStack {
+            Text("说满 1 分钟，等你再按")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(Palette.ink)
+            Spacer()
+            Picker("", selection: $settings.voiceContinuationGrace) {
+                ForEach(VoiceContinuation.graceChoices, id: \.self) { seconds in
+                    Text("\(Int(seconds)) 秒").tag(seconds)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 56)
     }
 
     private var hotKeyRow: some View {

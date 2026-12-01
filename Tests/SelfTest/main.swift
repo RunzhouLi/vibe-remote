@@ -834,6 +834,11 @@ if let defaults = UserDefaults(suiteName: suiteName) {
             settings.launchAtLoginEnabled,
         "fresh settings start from the layered defaults with custom mapping on"
     )
+    check(settings.voiceContinuationGrace == 30, "a 60 s voice cut waits 30 s for a fresh press by default")
+    settings.voiceContinuationGrace = 60
+    check(AppSettings(defaults: defaults).voiceContinuationGrace == 60, "the chosen continuation wait persists")
+    defaults.set(7.0, forKey: "voiceContinuationGrace")
+    check(AppSettings(defaults: defaults).voiceContinuationGrace == 30, "an off-menu continuation wait falls back to 30 s")
     settings.selectedDeviceProfile = .djiMic2
     settings.xiaomiRemoteVariant = .arn9
     settings.localFnMicEnabled = false

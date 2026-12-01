@@ -64,6 +64,8 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// A remote gesture asked to switch the microphone; the app delegate answers
     /// it like the ⌃⌥M hotkey, with sound and HUD.
     var onToggleMicrophone: (() -> Void)?
+    /// A voice hold crossed the firmware's 60 s cut; the app delegate prompts.
+    var onVoiceContinuation: ((VoiceContinuation.Event) -> Void)?
     /// The microphone binding the device-level F5 mapping currently matches. The
     /// mic key dispatches from this, not from a fresh resolve, because the
     /// mapping may only change while the key is up and no stream runs.
@@ -117,6 +119,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         }
         monitor.onToggleMicrophone = { [weak self] in
             self?.onToggleMicrophone?()
+        }
+        monitor.voiceContinuationGrace = { [weak self] in
+            self?.settings.voiceContinuationGrace ?? VoiceContinuation.defaultGrace
+        }
+        monitor.onVoiceContinuation = { [weak self] event in
+            self?.onVoiceContinuation?(event)
         }
         return monitor
     }()

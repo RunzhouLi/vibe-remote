@@ -93,6 +93,7 @@ final class AppSettings: ObservableObject {
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let voiceTestPassed = "voiceTestPassed"
+        static let voiceContinuationGrace = "voiceContinuationGrace"
     }
 
     private let defaults: UserDefaults
@@ -153,6 +154,11 @@ final class AppSettings: ObservableObject {
     /// Set once the guided setup heard real speech from the remote.
     @Published var voiceTestPassed: Bool {
         didSet { defaults.set(voiceTestPassed, forKey: Keys.voiceTestPassed) }
+    }
+
+    /// How long a voice hold cut by the firmware at 60 s waits for a fresh press.
+    @Published var voiceContinuationGrace: TimeInterval {
+        didSet { defaults.set(voiceContinuationGrace, forKey: Keys.voiceContinuationGrace) }
     }
 
     /// Keep the voice device (the selected voice output's loopback input) as the
@@ -217,6 +223,10 @@ final class AppSettings: ObservableObject {
             ? true
             : defaults.bool(forKey: Keys.soundEffectsEnabled)
         voiceTestPassed = defaults.bool(forKey: Keys.voiceTestPassed)
+        let storedGrace = defaults.double(forKey: Keys.voiceContinuationGrace)
+        voiceContinuationGrace = VoiceContinuation.graceChoices.contains(storedGrace)
+            ? storedGrace
+            : VoiceContinuation.defaultGrace
         voiceDeviceIsSystemInput = defaults.object(forKey: Keys.voiceDeviceIsSystemInput) == nil
             ? true
             : defaults.bool(forKey: Keys.voiceDeviceIsSystemInput)

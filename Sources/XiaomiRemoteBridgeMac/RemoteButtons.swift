@@ -344,10 +344,21 @@ extension ButtonBindingLayers: Codable {
 
 /// RC003 firmware ends any voice hold at exactly 60 s (reporting a button release
 /// even while the key is still down) and ignores MIC_EXTEND, so a held voice chord
-/// survives the cut for `grace` seconds and a fresh press continues it.
+/// survives the cut for a user-chosen grace and a fresh press continues it.
+/// The user is usually still holding the key at the cut and only learns of it
+/// from the on-screen prompt, so the grace covers noticing, releasing and pressing.
 enum VoiceContinuation {
     static let firmwareLimit: TimeInterval = 59.5
-    static let grace: TimeInterval = 5
+    static let graceChoices: [TimeInterval] = [10, 20, 30, 60]
+    static let defaultGrace: TimeInterval = 30
+
+    enum Event {
+        /// The firmware cut a hold; a fresh press within `grace` continues it.
+        case waiting
+        case resumed
+        /// The held chord was let go without a fresh press.
+        case ended
+    }
 }
 
 struct HeldKeyChordLatch {

@@ -111,6 +111,8 @@ final class HIDRemoteMonitor {
     var layerAtGestureStart: (() -> [KeyTrigger: ButtonBinding])?
     /// A gesture bound to 「切换麦克风」 fired.
     var onToggleMicrophone: (() -> Void)?
+    var onVoiceContinuation: ((VoiceContinuation.Event) -> Void)?
+    var voiceContinuationGrace: () -> TimeInterval = { VoiceContinuation.defaultGrace }
 
     /// Whether the HID pipeline is a healthy F5 reader: the manager is open, so it
     /// watches the current AND all future RC003 devices (Apple `IOHIDManagerOpen`
@@ -431,8 +433,9 @@ final class HIDRemoteMonitor {
                     _ = self?.releaseHeldVoiceChord()
                 }
                 voiceContinuation = release
-                DispatchQueue.main.asyncAfter(deadline: .now() + VoiceContinuation.grace, execute: release)
+                DispatchQueue.main.asyncAfter(deadline: .now() + voiceContinuationGrace(), execute: release)
                 AppLogger.shared.write("VOICE CONTINUE waiting")
+                onVoiceContinuation?(.waiting)
                 continue
             }
             guard releaseHeldVoiceChord() else {
@@ -458,6 +461,7 @@ final class HIDRemoteMonitor {
                 continuation.cancel()
                 voiceContinuation = nil
                 AppLogger.shared.write("VOICE CONTINUE resumed")
+                onVoiceContinuation?(.resumed)
                 continue
             }
             let binding = voiceBindingAtKeyDown?() ?? .preset(.disabled)
@@ -576,8 +580,11 @@ final class HIDRemoteMonitor {
 
     @discardableResult
     private func releaseHeldVoiceChord() -> Bool {
-        voiceContinuation?.cancel()
-        voiceContinuation = nil
+        if let continuation = voiceContinuation {
+            continuation.cancel()
+            voiceContinuation = nil
+            onVoiceContinuation?(.ended)
+        }
         return heldVoiceChord.release { chord in
             KeyboardInjector.send(chord, edge: .up)
         }

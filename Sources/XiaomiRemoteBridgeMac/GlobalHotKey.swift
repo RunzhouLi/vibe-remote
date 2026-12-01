@@ -110,4 +110,9 @@ final class TransientHUD {
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
+
+    func hide() {
+        hideWork?.cancel()
+        panel.orderOut(nil)
+    }
 }
