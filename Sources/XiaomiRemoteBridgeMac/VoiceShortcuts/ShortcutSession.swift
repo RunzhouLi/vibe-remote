@@ -60,6 +60,14 @@ final class ShortcutSession {
         recipe.map { versions.append($0) }
     }
 
+    /// A plain-text answer, such as to a question. It leaves no call open, so the
+    /// user's next words follow it directly.
+    func recordReply(_ text: String, at now: Date) {
+        turns.append(ChatMessage(role: "assistant", content: text))
+        openCall = nil
+        touch(at: now)
+    }
+
     /// Answers the open tool call with `results`, then adds what the user said.
     /// Without an open call (the last request failed) only the words are added.
     func recordFeedback(results: String, said: String?, at now: Date) {
@@ -79,14 +87,15 @@ final class ShortcutSession {
 
     static func describe(_ nodes: [AXNode]) -> String {
         let rows = nodes.map { node in
-            [node.path, node.role, node.title, node.description, node.identifier ?? ""].joined(separator: " | ")
+            [node.path, node.role, node.title, node.description, node.identifier ?? "", node.focused ? "焦点" : ""].joined(separator: " | ")
         }
-        return (["界面中可操作的元素（path | role | title | description | identifier），共 \(nodes.count) 个："] + rows)
-            .joined(separator: "\n")
+        let header = "界面元素（path | role | title | description | identifier | 焦点），共 \(nodes.count) 个。"
+            + "除可操作元素外，还列出了输入框外层有名字的容器；「焦点」表示读取时键盘焦点在这个元素上或在它里面："
+        return ([header] + rows).joined(separator: "\n")
     }
 
     static let systemPrompt = """
-    你为 macOS 应用编写无障碍捷径配方。只通过调用 save_recipe 工具输出配方。
+    你为 macOS 应用编写无障碍捷径配方。配方只通过调用 save_recipe 工具输出；用户只是提问、没有要你改配方时，直接用文字回答。
     可用步骤（JSON 里的 type）：
     - press：点击 match 指定的元素。
     - keys：发送组合键，chord 写成 cmd+shift+i 这样。
@@ -97,6 +106,8 @@ final class ShortcutSession {
     - focus / scrollTo：聚焦或滚动到 match。
     - activateApp：bundleId 指定应用，只能是目标应用本身或已打开的应用。
     - typeText：把固定文字 text 写进 into 指定的文本框，最多 \(Recipe.maxText) 字，不能换行。
+    match 可以加 "focused": true，表示这个元素有键盘焦点或焦点在它里面；false 表示焦点不在它里面。需求和焦点位置有关时（例如焦点在主对话还是侧边对话），用 ifExists 配合 focused 分支，match 写焦点所在的输入框或包住它的容器。
+    系统自带的听写可以用 selectMenuItem 选「编辑」菜单里的「开始听写」，英文界面是 Edit › Start Dictation。
     规则：
     1. 只引用界面快照里存在的元素。需要先操作才出现的元素，用 waitFor 等它出现。
     2. match 尽量具体：有 identifier 就用 identifier；否则用 role 加 titleContains 或 descriptionContains。
@@ -105,6 +116,7 @@ final class ShortcutSession {
     5. 不允许退出、关闭、删除类的组合键和菜单项。
     6. 优先用简单的步骤，能不用分支和循环就不用。包括分支和循环里的在内最多 \(Recipe.maxSteps) 步，最坏情况最多 \(Recipe.maxActions) 个动作。name 用简短的中文描述这个操作。
     7. 收到预检或试运行结果后，按结果修改配方，再调用一次 save_recipe。
+    8. 需求里有做不到的部分时，先保存能做的部分，并在 notes 里用一两句话说清哪部分没做、为什么；不要只做一半而不说明。
     """
 
     static let tool: [String: Any] = {
@@ -117,6 +129,7 @@ final class ShortcutSession {
                 "identifier": ["type": "string"],
                 "titleContains": ["type": "array", "items": ["type": "string"]],
                 "descriptionContains": ["type": "array", "items": ["type": "string"]],
+                "focused": ["type": "boolean"],
             ],
         ]
         // Nested step lists are left open here; the app validates them on decode.
@@ -150,6 +163,7 @@ final class ShortcutSession {
                     "required": ["name", "steps"],
                     "properties": [
                         "name": ["type": "string"],
+                        "notes": ["type": "string", "description": "需求里没能实现的部分和原因；全部实现时留空"],
                         "steps": ["type": "array", "minItems": 1, "maxItems": Recipe.maxSteps, "items": step],
                     ],
                 ],

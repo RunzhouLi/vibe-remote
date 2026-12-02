@@ -8,6 +8,8 @@ import SwiftUI
 final class ShortcutComposer: ObservableObject {
     enum Entry {
         case said(String)
+        /// The model's words when it answered without a recipe.
+        case reply(String)
         case plan(Recipe, [PlanLine])
         case run(Recipe, RecipeRun)
         case note(String)
@@ -118,7 +120,7 @@ final class ShortcutComposer: ObservableObject {
             return
         }
         session.refresh(nodes, at: Date())
-        entries.append(.note("已重新读取界面（\(nodes.count) 个可操作元素），下一轮会告诉模型"))
+        entries.append(.note("已重新读取界面（\(nodes.count) 个元素），下一轮会告诉模型"))
     }
 
     /// Runs the latest recipe for real in the target app.
@@ -139,8 +141,9 @@ final class ShortcutComposer: ObservableObject {
 
     /// The recipe to bind; ends the session.
     func save() -> Recipe? {
-        guard trialPassed, let recipe = latest else { return nil }
+        guard trialPassed, var recipe = latest else { return nil }
         session = nil
+        recipe.notes = ""
         return recipe
     }
 
@@ -180,27 +183,45 @@ final class ShortcutComposer: ObservableObject {
             entries.append(.note("先选一个模型"))
             return
         }
-        busy = "\(settings.shortcutModel) 正在写配方…"
+        let model = settings.shortcutModel
+        busy = "\(model) 正在写配方…"
         defer { busy = "" }
+        let started = Date()
+        // Outcome and timing only: the request and the screen stay out of the log.
+        func log(_ outcome: String) {
+            AppLogger.shared.write("SHORTCUT \(app) model=\(model) \(outcome) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
+        }
         do {
-            let call = try await ModelProvider.callTool(
+            let reply = try await ModelProvider.callTool(
                 endpoint,
-                model: settings.shortcutModel,
+                model: model,
                 messages: session.messages,
                 tool: ShortcutSession.tool
             )
+            let call: ToolCall
+            switch reply {
+            case let .text(text):
+                log("result=reply")
+                session.recordReply(text, at: Date())
+                entries.append(.reply(text))
+                return
+            case let .call(found):
+                call = found
+            }
             let parsed = Recipe.parse(
                 arguments: Data(call.function.arguments.utf8),
                 app: app,
                 request: session.request,
-                model: settings.shortcutModel,
+                model: model,
                 snapshot: session.snapshot
             )
             switch parsed {
             case let .success(recipe):
+                log("result=recipe steps=\(Recipe.stepCount(recipe.steps)) notes=\(!recipe.notes.isEmpty)")
                 session.recordAnswer(call, recipe: recipe)
                 await show(recipe)
             case let .failure(errors):
+                log("result=invalid errors=\(errors.messages.count)")
                 session.recordAnswer(call, recipe: nil)
                 let report = "配方无效：\n" + errors.messages.map { "- \($0)" }.joined(separator: "\n")
                 guard retry else {
@@ -212,6 +233,7 @@ final class ShortcutComposer: ObservableObject {
                 await generate(retry: false)
             }
         } catch {
+            log("result=error")
             entries.append(.note(error.localizedDescription))
         }
     }
@@ -327,8 +349,19 @@ struct ShortcutComposerView: View {
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.accent))
             }
+        case let .reply(text):
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundColor(Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
         case let .plan(recipe, lines):
             card(recipe.name + " · 预检（未执行）") {
+                if !recipe.notes.isEmpty {
+                    Label(recipe.notes, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(Palette.attention)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: Self.symbol(line.status))
@@ -367,7 +400,7 @@ struct ShortcutComposerView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("第一次为 \(composer.appName) 生成捷径")
                 .font(.system(size: 15, weight: .semibold, design: .rounded))
-            Text("会把这个窗口里 \(nodes.count) 个可操作元素的类型和标题发给所选模型，不包含文档和对话内容，路径、邮箱和长数字已替换。例如：")
+            Text("会把这个窗口里 \(nodes.count) 个元素（可操作元素和输入框外层容器）的类型和标题，以及焦点所在位置发给所选模型，不包含文档和对话内容，路径、邮箱和长数字已替换。例如：")
                 .font(.system(size: 13))
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

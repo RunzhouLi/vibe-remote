@@ -11,6 +11,8 @@ struct AXNode: Codable, Equatable {
     var enabled = true
     /// Child indexes from the window, such as "0.3.1".
     let path: String
+    /// Holds keyboard focus or contains the element that does, as read.
+    var focused = false
 
     /// Roles a recipe can act on; the model only sees these.
     static let actionableRoles: Set<String> = [
@@ -22,6 +24,22 @@ struct AXNode: Codable, Equatable {
     static let editableRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
 
     var isActionable: Bool { Self.actionableRoles.contains(role) }
+
+    var hasName: Bool { !title.isEmpty || !description.isEmpty || identifier != nil }
+
+    /// Elements sent to the model at most.
+    static let modelLimit = 300
+
+    /// What the model sees, masked: actionable elements, the focus chain, and the
+    /// named containers around text inputs. Two inputs that look alike (a main and a
+    /// side chat) are told apart by the container focus is in.
+    static func forModel(_ nodes: [AXNode]) -> [AXNode] {
+        let inputs = nodes.filter { editableRoles.contains($0.role) }.map(\.path)
+        let shown = nodes.filter { node in
+            node.isActionable || node.focused || (node.hasName && inputs.contains { $0.hasPrefix(node.path + ".") })
+        }
+        return Array(shown.prefix(modelLimit).map(\.forModel))
+    }
 
     /// How the node is named in prompts and results.
     var label: String {
@@ -61,18 +79,23 @@ struct ElementMatch: Codable, Equatable {
     /// Any one is enough, so one match covers several UI languages.
     var titleContains: [String]?
     var descriptionContains: [String]?
+    /// When set, the element must (or must not) hold focus or contain the one
+    /// that does, so a recipe can branch on where the user is typing.
+    var focused: Bool?
 
     func matches(_ node: AXNode) -> Bool {
         node.role == role
             && (subrole.map { $0 == node.subrole } ?? true)
             && (identifier.map { $0 == node.identifier } ?? true)
+            && (focused.map { $0 == node.focused } ?? true)
             && Self.contains(node.title, anyOf: titleContains)
             && Self.contains(node.description, anyOf: descriptionContains)
     }
 
     var summary: String {
         let name = (titleContains ?? descriptionContains ?? []).first
-        return name.map { "\(role)「\($0)…」" } ?? identifier.map { "\(role)#\($0)" } ?? role
+        let base = name.map { "\(role)「\($0)…」" } ?? identifier.map { "\(role)#\($0)" } ?? role
+        return base + (focused.map { $0 ? "（焦点在内）" : "（焦点不在内）" } ?? "")
     }
 
     private static func contains(_ text: String, anyOf parts: [String]?) -> Bool {
@@ -165,6 +188,8 @@ struct Recipe: Equatable, Identifiable {
     /// What the user asked for, kept so a broken recipe can be debugged again.
     var request = ""
     var model = ""
+    /// What the model says the recipe cannot do. Shown while debugging, never saved.
+    var notes = ""
 
     static let maxSteps = 12
     static let maxRepeat = 20
@@ -191,6 +216,7 @@ struct Recipe: Equatable, Identifiable {
         struct Draft: Decodable {
             let name: String
             let steps: [RecipeStep]
+            var notes: String?
         }
         let draft: Draft
         do {
@@ -201,7 +227,8 @@ struct Recipe: Equatable, Identifiable {
         var errors = problems(in: draft.steps, shipped: false) + problems(in: draft.steps, against: snapshot)
         if draft.name.trimmingCharacters(in: .whitespaces).isEmpty { errors.insert("name 不能为空", at: 0) }
         guard errors.isEmpty else { return .failure(RecipeErrors(errors)) }
-        return .success(Recipe(app: app, name: draft.name, steps: draft.steps, request: request, model: model))
+        let notes = (draft.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return .success(Recipe(app: app, name: draft.name, steps: draft.steps, request: request, model: model, notes: notes))
     }
 
     /// Rules that hold for every recipe, whatever the screen shows.
@@ -580,7 +607,8 @@ enum RecipePlanner {
             case let .ifExists(match, then, other):
                 let present = nodes.contains(where: match.matches)
                 // Once an earlier step may have changed the screen, only the run can decide.
-                let decided = !changed
+                // Focus moves whenever the user clicks, so it is never decided ahead.
+                let decided = !changed && match.focused == nil
                 add(decided ? (present ? "现在有 → 走「是」" : "现在没有 → 走「否」") : "执行时判断（现在\(present ? "有" : "没有")）", .ok)
                 var thenChanged = changed
                 var otherChanged = changed
