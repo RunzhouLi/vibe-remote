@@ -97,9 +97,11 @@ private extension View {
             VStack(spacing: 20) { bar; self }
         }
     }
+}
 
-    /// The tab pills show selection themselves; the system focus ring around the
-    /// first pill just looks like a stray outline.
+extension View {
+    /// Controls here show selection themselves; the system focus ring around the
+    /// first one just looks like a stray outline.
     @ViewBuilder
     func noFocusRing() -> some View {
         if #available(macOS 14.0, *) {
