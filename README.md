@@ -29,32 +29,38 @@ Vibe Remote 是一个 macOS 菜单栏应用。它通过蓝牙连接小米遥控�
 
 Vibe Remote 做的就是把这只遥控器完整接进 Mac：麦克风真的能当麦克风用，每个键按你在哪个应用里有不同的含义。
 
-## 和现有方案有什么不同
+## 和其他方案比
 
-现在已经有很多「对 Claude Code 说话」或者「用硬件控制 Claude Code」的工具。它们各自解决了一部分问题，但没有一个能让你离开桌子：
+### 通用工具：都要回到桌前
 
-| 方案 | 代表 | 离开桌子 | 麦克风在手里 | 用实体键操作 Claude |
-| --- | --- | :---: | :---: | :---: |
-| 语音听写 | [Claude Code `/voice`](https://code.claude.com/docs/en/voice-dictation)、Wispr Flow、Superwhisper、VoiceInk | ✗ | ✗ | ✗ |
-| 桌面控制器 | Stream Deck 插件（[claude-deck](https://github.com/carlpayne/claude-deck)、[agentsd](https://github.com/paultyng/agentsd)）、脚踏板 | ✗ | ✗ | ✓ |
-| 手机远程 | [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) | ✓ | 手机 | ✗（触屏） |
-| Apple 遥控器工具 | Remote Buddy、SiriMote、BetterTouchTool | ✓ | ✗ | 需自己配置 |
-| 键位改写 | Karabiner-Elements | ✓ | ✗ | 需自己配置 |
-| **Vibe Remote** | 小米蓝牙语音遥控器 | ✓ | ✓ | ✓ 开箱即用 |
+语音听写工具（[Claude Code `/voice`](https://code.claude.com/docs/en/voice-dictation)、Wispr Flow、Superwhisper）负责转文字，但要按键盘快捷键开始，用的是电脑自带的麦克风。Stream Deck 插件（如 [claude-deck](https://github.com/carlpayne/claude-deck)）和脚踏板只能摆在桌上。手机上的 [Remote Control](https://code.claude.com/docs/en/remote-control) 适合人不在电脑旁的时候，人在屏幕前时低头点手机反而慢。Siri Remote 一类遥控器的麦克风在 Mac 上用不了。
 
-具体来说：
+### 小米遥控器桥接：已经有很多，Vibe Remote 专做 Claude
 
-- **语音听写工具**负责把声音转成文字，做得很好，但都要按键盘上的快捷键开始说话，用的也是电脑自己的麦克风。Vibe Remote 不做转写，它把遥控器变成一路系统麦克风，然后交给这些工具：Claude 自带的语音输入、macOS 听写、Wispr Flow 或 Superwhisper 都可以接着用。
-- **Stream Deck 和脚踏板**能给 Claude Code 加实体按键，但它们是桌面设备，用的时候人还得坐在桌前，也不带麦克风。
-- **手机上的 Remote Control** 适合人不在电脑旁边的时候。人就在屏幕前时，低头看手机、在触屏上点选，比按一下实体键慢。
-- **Apple Siri Remote 一类的工具**能把遥控器按键映射到 Mac，但 Siri Remote 的麦克风在 Mac 上用不了。Karabiner 能改写按键，但同样拿不到遥控器的声音。
+2026 年小米蓝牙遥控器 2 Pro（RC003）因为能在电脑上「按住说话」，被不少人当成 vibe coding 的输入设备，社区里已经有几十个开源桥接项目。「把遥控器变成 Mac 麦克风」本身不是 Vibe Remote 独有的，下面这些项目都做到了：
 
-在我们调研的范围内，Vibe Remote 有几件事是别的工具没有做的：
+| 项目 | 平台 | 侧重 |
+| --- | --- | --- |
+| [无线麦 SayAll](https://github.com/HD838A/remote-mic-app) | macOS、Windows | 通用语音输入，社区最成熟。安装包经过 Apple 公证，支持组合动作；常用语、Siri Remote 等是会员功能 |
+| [Axonkey](https://github.com/leowzz/axonkey) | macOS、Windows | 把遥控器、鼠标、手柄变成快捷控制器，支持常用提示词和组合动作 |
+| [米遥 MI-AO](https://github.com/fanxeon/mi-ao) | macOS | 专为 Codex：本地 Whisper 转写后直接发给 Codex |
+| [MiVibe Remote](https://github.com/wyuzhi/MiVibe-Remote) | macOS、Windows | Codex、WorkBuddy、微信预设 |
+| [mi-remote-helper](https://github.com/ericyangpan/mi-remote-helper) | macOS | 按应用映射，默认配置面向 Codex |
+| [Open Voice Bridge](https://github.com/nijez/open-voice-bridge) | macOS | 通用语音外设框架，Vibe Remote 的上游 |
 
-1. **遥控器麦克风变成 Mac 麦克风。** 小米遥控器的语音走的是 Android TV 的 ATVV 协议，跑在蓝牙低功耗上，不是标准的蓝牙麦克风。Vibe Remote 实现了这个协议，把声音解码后送进系统默认输入。
-2. **为 Claude Code 预设、按应用分层的按键。** 终端里的单击键对应 Claude Code CLI 的常用操作；Claude 桌面版在前台时，长按、双击再叠加切换模型、推理强度、侧聊、最近会话、新建会话等动作。装好就能用，不用自己从零配置。
-3. **专门处理遥控器的限制。** 固件每段语音最长 60 秒，到点后屏幕提示，再按一下就能接着说；长按 TV 键可以在遥控器和电脑麦克风之间切换系统输入；菜单里显示遥控器电量。
-4. **便宜、开源、不联网。** 用的是常见的电视遥控器，不需要专门买控制器。代码以 GPL-3.0 开源，应用本身不联网，语音不落盘。
+Vibe Remote 的不同在于，它只为 Claude 做，并且把 Claude 这一侧做深：
+
+1. **Claude 桌面版专属操作。** 长按菜单键切换模型，双击调推理强度，长按 OK 开侧聊，长按主页键后用左右键挑最近会话。长按返回键新建会话并直接打开目录菜单：Claude 的目录菜单没有快捷键，Vibe Remote 通过辅助功能把它点开。
+2. **默认按键对准 Claude Code CLI。** 不用自己配置：电源键是 `Esc` 打断，菜单键是 `⇧Tab` 切换权限模式，TV 键是 `⌃O` 展开详细输出，音量键用来翻页。
+3. **处理遥控器 60 秒上限。** 固件每段语音最长 60 秒，到点后屏幕提示，再按一下就能接着说。在我们查看的其他项目说明里，没有看到对这个限制的处理。
+4. **随时切换麦克风。** 长按 TV 键或按 `⌃⌥M`，系统默认输入在遥控器和电脑麦克风之间切换。有的项目固定使用虚拟麦克风，有的不碰系统默认输入，Vibe Remote 让你自己随时切。
+5. **全部功能免费开源，应用不联网。** 没有会员功能，也没有统计和自动更新请求。
+
+### 什么时候该选别的
+
+- 主要用 Codex：米遥 MI-AO 或 MiVibe Remote 为它做了专门适配。
+- 想要一个通用、成熟、经过公证的语音输入工具：选无线麦 SayAll。
+- 用 Windows：[SayAll Windows 版](https://github.com/GetSayAll/remote-mic-app-windows)、[MoteDeck](https://github.com/HZDavy/MoteDeck)、Axonkey 都支持，Vibe Remote 只支持 macOS。
 
 ## 能做什么
 
