@@ -12,6 +12,8 @@ struct KeysView: View {
     @State private var selected: RemoteButton?
     @State private var hovered: RemoteButton?
     @State private var recording: KeyTrigger?
+    /// The gesture a voice shortcut is being written for, and the recipe being reworked.
+    @State private var composing: Composing?
     /// `nil` edits the layer for all apps.
     @State private var layerApp: String?
 
@@ -43,6 +45,21 @@ struct KeysView: View {
                         list
                     }
                 }
+            }
+            // A second sheet on the same view as the recorder's would never show on macOS 11.
+            .sheet(item: $composing) { composing in
+                ShortcutComposerView(
+                    composer: ShortcutComposer(
+                        app: composing.app,
+                        appName: AppIdentity(bundleID: composing.app).name,
+                        gesture: composing.trigger.displayName,
+                        settings: settings,
+                        editing: composing.editing
+                    ),
+                    settings: settings,
+                    onSave: { model.setBinding(.recipe($0), for: composing.trigger, app: composing.app) },
+                    onClose: { self.composing = nil }
+                )
             }
             HStack {
                 Spacer()
@@ -277,11 +294,37 @@ struct KeysView: View {
         let claude = ButtonAction.allCases.filter(\.isClaude).map { item("Claude：\($0.displayName)", .preset($0)) }
         let sections = [actions, claude, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
         guard let app = layerApp else { return sections }
-        return sections + [[
+        return sections + [voiceShortcuts(for: trigger, app: app, current: current, item: item), [
             PointerMenu.Item(title: "和所有应用一样", isOn: settings.bindingLayers.appOverrides[app]?[trigger] == nil) {
                 model.clearBinding(for: trigger, app: app)
             },
         ]]
+    }
+
+    /// Voice shortcuts work inside one app, so only an app layer offers them:
+    /// writing a new one, reusing one this app already has, or reworking the current one.
+    private func voiceShortcuts(
+        for trigger: KeyTrigger,
+        app: String,
+        current: ButtonBinding?,
+        item: (String, ButtonBinding) -> PointerMenu.Item
+    ) -> [PointerMenu.Item] {
+        let saved = (settings.bindingLayers.appOverrides[app] ?? [:]).values.compactMap { binding -> Recipe? in
+            guard case let .recipe(recipe) = binding else { return nil }
+            return recipe
+        }
+        let unique = saved.reduce(into: [Recipe]()) { list, recipe in
+            if !list.contains(where: { $0.id == recipe.id }) { list.append(recipe) }
+        }
+        let rework: [PointerMenu.Item] = {
+            guard case let .recipe(recipe)? = current else { return [] }
+            return [PointerMenu.Item(title: "重新调试「\(recipe.name)」…") {
+                composing = Composing(trigger: trigger, app: app, editing: recipe)
+            }]
+        }()
+        return [PointerMenu.Item(title: "用一句话生成捷径…") { composing = Composing(trigger: trigger, app: app, editing: nil) }]
+            + rework
+            + unique.sorted { $0.name < $1.name }.map { item("捷径：\($0.name)", .recipe($0)) }
     }
 
     /// Switches `trigger` off. A gesture in the global layer is removed; in an app
@@ -360,6 +403,14 @@ private struct KeyAnchors: PreferenceKey {
     static func reduce(value: inout [KeyAnchor: Anchor<CGRect>], nextValue: () -> [KeyAnchor: Anchor<CGRect>]) {
         value.merge(nextValue()) { $1 }
     }
+}
+
+private struct Composing: Identifiable {
+    let trigger: KeyTrigger
+    let app: String
+    let editing: Recipe?
+
+    var id: String { trigger.storageKey }
 }
 
 private struct OverrideDot: View {

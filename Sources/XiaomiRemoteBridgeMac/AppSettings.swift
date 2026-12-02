@@ -70,6 +70,9 @@ final class AppSettings: ObservableObject {
         // Bumped when the Claude layer gains defaults; v2 moved side chat off Power.
         static let claudeActionsSeeded = "claudeActionsSeeded3"
         static let retiredTapDefaultsCleared = "retiredTapDefaultsCleared"
+        static let shortcutModel = "shortcutModel"
+        static let shortcutEndpoint = "shortcutEndpoint"
+        static let shortcutConsentApps = "shortcutConsentApps"
     }
 
     private let defaults: UserDefaults
@@ -134,6 +137,22 @@ final class AppSettings: ObservableObject {
 
     static let defaultInputToggleHotKey = KeyChord(keyCode: 46, keyLabel: "M", modifiers: [.control, .option])
 
+    /// The model id voice shortcuts are written with.
+    @Published var shortcutModel: String {
+        didSet { defaults.set(shortcutModel, forKey: Keys.shortcutModel) }
+    }
+
+    /// An OpenAI-compatible base URL; empty means the local Magpie gateway.
+    /// Its key lives in the Keychain, never here.
+    @Published var shortcutEndpoint: String {
+        didSet { defaults.set(shortcutEndpoint, forKey: Keys.shortcutEndpoint) }
+    }
+
+    /// Apps whose UI structure the user agreed to send to the model.
+    @Published var shortcutConsentApps: Set<String> {
+        didSet { defaults.set(shortcutConsentApps.sorted(), forKey: Keys.shortcutConsentApps) }
+    }
+
     @Published private(set) var bindingLayers: ButtonBindingLayers {
         didSet {
             guard let data = try? JSONEncoder().encode(bindingLayers) else { return }
@@ -179,6 +198,9 @@ final class AppSettings: ObservableObject {
         inputToggleHotKey = defaults.data(forKey: Keys.inputToggleHotKey)
             .map { try? JSONDecoder().decode(KeyChord?.self, from: $0) }
             ?? Self.defaultInputToggleHotKey
+        shortcutModel = defaults.string(forKey: Keys.shortcutModel) ?? ""
+        shortcutEndpoint = defaults.string(forKey: Keys.shortcutEndpoint) ?? ""
+        shortcutConsentApps = Set(defaults.stringArray(forKey: Keys.shortcutConsentApps) ?? [])
         let legacyLayers = defaults.data(forKey: Keys.legacyButtonBindingLayers)
         bindingLayers = defaults.data(forKey: Keys.keyTriggerLayers)
             .flatMap { try? JSONDecoder().decode(ButtonBindingLayers.self, from: $0) }

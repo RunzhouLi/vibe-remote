@@ -1,0 +1,469 @@
+import AppKit
+import Security
+import SwiftUI
+
+/// Writes a voice shortcut with the user, turn by turn: the request, the model's
+/// recipe, a pre-check, a trial run, more feedback, until it is saved.
+@MainActor
+final class ShortcutComposer: ObservableObject {
+    enum Entry {
+        case said(String)
+        case recipe(Recipe, report: String, outcomes: [StepOutcome], ran: Bool)
+        case note(String)
+    }
+
+    let app: String
+    let appName: String
+    let gesture: String
+    private let settings: AppSettings
+
+    @Published var draft: String
+    @Published var models: [ModelInfo] = []
+    @Published var endpointNote = ""
+    @Published var customBase: String
+    @Published var customKey = ""
+    @Published private(set) var entries: [Entry] = []
+    @Published private(set) var busy = ""
+    @Published private(set) var latest: Recipe?
+    @Published private(set) var trialPassed = false
+    /// The UI summary waiting for the user's consent before the first send.
+    @Published private(set) var pendingConsent: [AXNode]?
+    @Published private(set) var expiryNote = ""
+
+    private var endpoint: ModelEndpoint?
+    private var session: ShortcutSession?
+    private var latestReport = ""
+
+    init(app: String, appName: String, gesture: String, settings: AppSettings, editing: Recipe?) {
+        self.app = app
+        self.appName = appName
+        self.gesture = gesture
+        self.settings = settings
+        draft = editing?.request ?? ""
+        customBase = settings.shortcutEndpoint
+        customKey = ShortcutKeychain.read(account: settings.shortcutEndpoint) ?? ""
+    }
+
+    var hasSession: Bool { session != nil }
+
+    func connect() async {
+        endpoint = settings.shortcutEndpoint.isEmpty
+            ? ModelProvider.magpie()
+            : ModelEndpoint(base: settings.shortcutEndpoint, apiKey: ShortcutKeychain.read(account: settings.shortcutEndpoint))
+        guard let endpoint else {
+            endpointNote = settings.shortcutEndpoint.isEmpty ? "没找到正在运行的 Magpie，可以填写其他 OpenAI 兼容端点" : "端点地址无效"
+            models = []
+            return
+        }
+        do {
+            models = try await ModelProvider.models(endpoint)
+            endpointNote = endpoint.isMagpie ? "使用本机 Magpie" : "使用 \(endpoint.baseURL.host ?? "自定义端点")"
+            if !models.contains(where: { $0.id == settings.shortcutModel }) {
+                settings.shortcutModel = (models.first { $0.id.contains("sonnet") } ?? models.first)?.id ?? ""
+            }
+        } catch {
+            models = []
+            endpointNote = error.localizedDescription
+        }
+    }
+
+    func useCustomEndpoint() async {
+        settings.shortcutEndpoint = customBase.trimmingCharacters(in: .whitespaces)
+        ShortcutKeychain.write(customKey, account: settings.shortcutEndpoint)
+        await connect()
+    }
+
+    /// The first send reads the app and asks for consent; later sends are feedback.
+    func send() async {
+        let said = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !said.isEmpty, busy.isEmpty else { return }
+        guard let session else {
+            busy = "正在读取 \(appName) 的界面…"
+            let nodes = await Self.offMain { AXTree.read(app: self.app).map(AXTree.forModel) }
+            busy = ""
+            guard let nodes, !nodes.isEmpty else {
+                entries.append(.note("读不到 \(appName) 的窗口。先打开它，并确认 Vibe Remote 有辅助功能权限。"))
+                return
+            }
+            guard settings.shortcutConsentApps.contains(app) else {
+                pendingConsent = nodes
+                return
+            }
+            await start(said: said, nodes: nodes)
+            return
+        }
+        entries.append(.said(said))
+        draft = ""
+        session.recordFeedback(results: latestReport, said: said, at: Date())
+        await generate(retry: true)
+    }
+
+    func consent() async {
+        guard let nodes = pendingConsent else { return }
+        settings.shortcutConsentApps.insert(app)
+        pendingConsent = nil
+        await start(said: draft.trimmingCharacters(in: .whitespacesAndNewlines), nodes: nodes)
+    }
+
+    func declineConsent() {
+        pendingConsent = nil
+    }
+
+    func refreshInterface() async {
+        guard let session else { return }
+        let nodes = await Self.offMain { AXTree.read(app: self.app).map(AXTree.forModel) }
+        guard let nodes, !nodes.isEmpty else {
+            entries.append(.note("读不到 \(appName) 的窗口"))
+            return
+        }
+        session.refresh(nodes, at: Date())
+        entries.append(.note("已重新读取界面（\(nodes.count) 个可操作元素），下一轮会告诉模型"))
+    }
+
+    /// Runs the latest recipe for real in the target app.
+    func tryOnce() async {
+        guard let recipe = latest, busy.isEmpty else { return }
+        busy = "正在 \(appName) 里试运行…"
+        NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.activate(options: [])
+        let outcomes = await Self.offMain { () -> [StepOutcome] in
+            Thread.sleep(forTimeInterval: 0.4)
+            return AXTree.run(recipe)
+        }
+        busy = ""
+        trialPassed = outcomes.count == recipe.steps.count && outcomes.allSatisfy(\.isOK)
+        latestReport = StepOutcome.report(recipe.steps, outcomes, ran: true)
+        entries.append(.recipe(recipe, report: latestReport, outcomes: outcomes, ran: true))
+        session?.touch(at: Date())
+    }
+
+    /// The recipe to bind; ends the session.
+    func save() -> Recipe? {
+        guard trialPassed, let recipe = latest else { return nil }
+        session = nil
+        return recipe
+    }
+
+    func cancel() {
+        session = nil
+    }
+
+    /// Called every few seconds while the window is open.
+    func tick(now: Date = Date()) {
+        guard let session else {
+            expiryNote = ""
+            return
+        }
+        if session.isExpired(at: now) {
+            self.session = nil
+            draft = session.request
+            entries = [.note("调试会话已过期并清除，需求原文还在输入框里，可以重新开始")]
+            latest = nil
+            trialPassed = false
+            expiryNote = ""
+            return
+        }
+        let minutes = Int(ceil(session.expiry.timeIntervalSince(now) / 60))
+        expiryNote = session.needsWarning(at: now) ? "1 分钟内没有操作，会话就会清除" : "会话保留在内存里，\(minutes) 分钟后清除"
+    }
+
+    private func start(said: String, nodes: [AXNode]) async {
+        session = ShortcutSession(app: app, appName: appName, request: said, snapshot: nodes, now: Date())
+        entries.append(.said(said))
+        draft = ""
+        tick()
+        await generate(retry: true)
+    }
+
+    private func generate(retry: Bool) async {
+        guard let session, let endpoint, !settings.shortcutModel.isEmpty else {
+            entries.append(.note("先选一个模型"))
+            return
+        }
+        busy = "\(settings.shortcutModel) 正在写配方…"
+        defer { busy = "" }
+        do {
+            let call = try await ModelProvider.callTool(
+                endpoint,
+                model: settings.shortcutModel,
+                messages: session.messages,
+                tool: ShortcutSession.tool
+            )
+            let parsed = Recipe.parse(
+                arguments: Data(call.function.arguments.utf8),
+                app: app,
+                request: session.request,
+                model: settings.shortcutModel,
+                snapshot: session.snapshot
+            )
+            switch parsed {
+            case let .success(recipe):
+                session.recordAnswer(call, recipe: recipe)
+                await show(recipe)
+            case let .failure(errors):
+                session.recordAnswer(call, recipe: nil)
+                let report = "配方无效：\n" + errors.messages.map { "- \($0)" }.joined(separator: "\n")
+                guard retry else {
+                    latestReport = report
+                    entries.append(.note(report + "\n换个说法再试试"))
+                    return
+                }
+                session.recordFeedback(results: report, said: "请修正这些问题，再调用 save_recipe。", at: Date())
+                await generate(retry: false)
+            }
+        } catch {
+            entries.append(.note(error.localizedDescription))
+        }
+    }
+
+    /// Pre-checks a new version against the live app and highlights its targets.
+    private func show(_ recipe: Recipe) async {
+        let check = await Self.offMain { AXTree.precheck(recipe) }
+        ElementHighlight.show(check.frames)
+        latest = recipe
+        trialPassed = false
+        latestReport = StepOutcome.report(recipe.steps, check.outcomes, ran: false)
+        entries.append(.recipe(recipe, report: latestReport, outcomes: check.outcomes, ran: false))
+    }
+
+    /// Accessibility calls block while the other app answers, so they stay off the main thread.
+    private static func offMain<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+        }
+    }
+}
+
+struct ShortcutComposerView: View {
+    @StateObject var composer: ShortcutComposer
+    @ObservedObject var settings: AppSettings
+    let onSave: (Recipe) -> Void
+    let onClose: () -> Void
+    @State private var showsEndpoint = false
+    private let ticker = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if showsEndpoint { endpointFields }
+            transcript
+            if let nodes = composer.pendingConsent { consentCard(nodes) }
+            input
+            footer
+        }
+        .padding(22)
+        .frame(width: 720, height: 640)
+        .background(Palette.background)
+        .onAppear { Task { await composer.connect() } }
+        .onReceive(ticker) { _ in composer.tick() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("为 \(composer.appName) 生成捷径 · \(composer.gesture)")
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .foregroundColor(Palette.ink)
+            HStack(spacing: 10) {
+                Picker("模型", selection: $settings.shortcutModel) {
+                    ForEach(composer.models) { Text($0.name).tag($0.id) }
+                }
+                .frame(maxWidth: 320)
+                .disabled(composer.models.isEmpty)
+                Text(composer.endpointNote)
+                    .font(.system(size: 12))
+                    .foregroundColor(Palette.muted)
+                    .lineLimit(1)
+                Spacer()
+                Button(showsEndpoint ? "收起" : "其他端点…") { showsEndpoint.toggle() }
+                    .buttonStyle(QuietButtonStyle())
+            }
+        }
+    }
+
+    private var endpointFields: some View {
+        HStack(spacing: 8) {
+            TextField("OpenAI 兼容地址，留空使用本机 Magpie", text: $composer.customBase)
+            SecureField("密钥（可选，存在钥匙串）", text: $composer.customKey)
+                .frame(width: 200)
+            Button("连接") { Task { await composer.useCustomEndpoint() } }
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private var transcript: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if composer.entries.isEmpty {
+                    Text("说出你想让这个手势做什么，比如「打开新建会话的目录菜单」。生成后会先在 \(composer.appName) 里框出要点的元素，你可以试一次，不满意就接着说哪里不对。")
+                        .font(.system(size: 14))
+                        .foregroundColor(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(Array(composer.entries.enumerated()), id: \.offset) { _, entry in
+                    row(entry)
+                }
+                if !composer.busy.isEmpty {
+                    Text(composer.busy)
+                        .font(.system(size: 13))
+                        .foregroundColor(Palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+        }
+        .card()
+    }
+
+    @ViewBuilder
+    private func row(_ entry: ShortcutComposer.Entry) -> some View {
+        switch entry {
+        case let .said(text):
+            HStack {
+                Spacer(minLength: 80)
+                Text(text)
+                    .font(.system(size: 14))
+                    .foregroundColor(Palette.onColor)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.accent))
+            }
+        case let .recipe(recipe, _, outcomes, ran):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(recipe.name) · \(ran ? "试运行" : "预检")")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundColor(Palette.ink)
+                ForEach(Array(recipe.steps.enumerated()), id: \.offset) { index, step in
+                    let outcome = index < outcomes.count ? outcomes[index] : nil
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: Self.symbol(outcome))
+                            .foregroundColor(outcome?.isOK == false ? Palette.broken : outcome == nil ? Palette.muted : Palette.ok)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(index + 1). \(step.summary)")
+                                .font(.system(size: 13))
+                                .foregroundColor(Palette.ink)
+                            Text(Self.detail(outcome, ran: ran))
+                                .font(.system(size: 12))
+                                .foregroundColor(Palette.muted)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
+        case let .note(text):
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func consentCard(_ nodes: [AXNode]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("第一次为 \(composer.appName) 生成捷径")
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+            Text("会把这个窗口里 \(nodes.count) 个可操作元素的类型和标题发给所选模型，不包含文档和对话内容，路径、邮箱和长数字已替换。例如：")
+                .font(.system(size: 13))
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(nodes.prefix(20).map(\.label).joined(separator: "、"))
+                .font(.system(size: 12))
+                .foregroundColor(Palette.ink)
+                .lineLimit(4)
+            HStack {
+                Spacer()
+                Button("不发送") { composer.declineConsent() }
+                    .buttonStyle(QuietButtonStyle())
+                Button("同意并发送") { Task { await composer.consent() } }
+            }
+        }
+        .padding(14)
+        .card(tint: Palette.attention)
+    }
+
+    private var input: some View {
+        HStack(spacing: 10) {
+            TextField(
+                composer.hasSession ? "哪里不对？比如「应该点模型那个菜单」" : "按住遥控器语音键说出需求，或直接输入",
+                text: $composer.draft,
+                onCommit: { Task { await composer.send() } }
+            )
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 15))
+            Button(composer.hasSession ? "发送反馈" : "生成") { Task { await composer.send() } }
+                .disabled(!composer.busy.isEmpty || composer.draft.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Text(composer.expiryNote)
+                .font(.system(size: 12))
+                .foregroundColor(Palette.muted)
+            Spacer()
+            if composer.hasSession {
+                Button("重新读取界面") { Task { await composer.refreshInterface() } }
+                    .buttonStyle(QuietButtonStyle())
+            }
+            Button("试一次") { Task { await composer.tryOnce() } }
+                .disabled(composer.latest == nil || !composer.busy.isEmpty)
+            Button("取消") {
+                composer.cancel()
+                onClose()
+            }
+            Button("保存") {
+                guard let recipe = composer.save() else { return }
+                onSave(recipe)
+                onClose()
+            }
+            .disabled(!composer.trialPassed)
+            .help(composer.trialPassed ? "绑定到\(composer.gesture)" : "试运行成功后才能保存")
+        }
+    }
+
+    private static func symbol(_ outcome: StepOutcome?) -> String {
+        switch outcome {
+        case .found, .sent: return "checkmark.circle.fill"
+        case .willSend, .notYet: return "clock"
+        case .ambiguous: return "exclamationmark.triangle.fill"
+        case .missing, .failed: return "xmark.circle.fill"
+        case nil: return "circle"
+        }
+    }
+
+    private static func detail(_ outcome: StepOutcome?, ran: Bool) -> String {
+        switch outcome {
+        case let .found(node): return (ran ? "已作用于 " : "将作用于 ") + node.label
+        case let .ambiguous(nodes): return "命中 \(nodes.count) 个，需要更具体"
+        case .notYet: return "现在界面里没有，前面的步骤执行后可能出现"
+        case .missing: return "找不到"
+        case .willSend: return "执行时发送"
+        case .sent: return "已发送"
+        case let .failed(reason): return reason
+        case nil: return "未执行"
+        }
+    }
+}
+
+/// The key for a custom model endpoint, one item per endpoint address.
+enum ShortcutKeychain {
+    private static let service = "io.github.runzhouli.VibeRemote.shortcutModel"
+
+    static func read(account: String) -> String? {
+        guard !account.isEmpty else { return nil }
+        var result: CFTypeRef?
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
+            kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
+        ]
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func write(_ key: String, account: String) {
+        guard !account.isEmpty else { return }
+        let match: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
+        SecItemDelete(match as CFDictionary)
+        guard !key.isEmpty else { return }
+        SecItemAdd(match.merging([kSecValueData: Data(key.utf8)]) { $1 } as CFDictionary, nil)
+    }
+}

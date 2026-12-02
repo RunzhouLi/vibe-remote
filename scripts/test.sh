@@ -11,6 +11,9 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/DeviceProfileCatalog.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/BluetoothLifecycle.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/RemoteButtons.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/Recipe.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/ModelProvider.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/ShortcutSession.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/KeyGestureEngine.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppSettings.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/LaunchAtLoginManager.swift" \
