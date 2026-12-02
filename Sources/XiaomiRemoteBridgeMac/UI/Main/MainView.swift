@@ -59,8 +59,9 @@ struct MainView: View {
                 }
             }
             .padding(4)
-            .background(Pill().fill(Palette.well))
-            .overlay(Pill().strokeBorder(Palette.line, lineWidth: 1))
+            .liquidGlass(tint: nil, in: Pill()) {
+                Pill().fill(Palette.well).overlay(Pill().strokeBorder(Palette.line, lineWidth: 1))
+            }
             .animation(.easeOut(duration: 0.15), value: tab)
             .padding(.top, 8)
             .padding(.bottom, 22)

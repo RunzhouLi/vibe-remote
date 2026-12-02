@@ -21,11 +21,11 @@ private struct PrimaryButtonBody: View {
             .font(.system(size: 18, weight: .semibold, design: .rounded))
             .foregroundColor(isEnabled ? Palette.onColor : Palette.muted)
             .frame(maxWidth: .infinity, minHeight: 58)
-            .background(
+            .liquidGlass(tint: isEnabled ? color : nil, in: shape) {
                 shape
                     .fill(isEnabled ? color : Palette.disabled)
                     .brightness(configuration.isPressed ? -0.06 : 0)
-            )
+            }
             .contentShape(shape)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .offset(y: configuration.isPressed ? 2 : 0)
@@ -105,14 +105,31 @@ struct CardBackground: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         content
-            .background(
+            .liquidGlass(tint: tint?.opacity(0.18), in: shape) {
                 ZStack {
                     Palette.card
                     tint?.opacity(0.07)
                 }
-            )
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(tint?.opacity(0.22) ?? Palette.line, lineWidth: 1))
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(tint?.opacity(0.22) ?? Palette.line, lineWidth: 1))
+            }
+    }
+}
+
+extension View {
+    /// Liquid Glass on macOS 26 and later, shaped by `shape` and washed with
+    /// `tint`; earlier systems draw `fallback` behind the view instead.
+    @ViewBuilder
+    func liquidGlass<S: Shape, Fallback: View>(
+        tint: Color?,
+        in shape: S,
+        @ViewBuilder fallback: () -> Fallback
+    ) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.tint(tint).interactive(), in: shape)
+        } else {
+            background(fallback())
+        }
     }
 }
 
