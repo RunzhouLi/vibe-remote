@@ -220,28 +220,30 @@ struct KeysView: View {
 
     /// In an app layer a gesture the app does not change shows what it
     /// inherits from 所有应用 in grey; one the app changes is in ink after a dot.
+    /// A gesture that does nothing is a faint dash, so the bound ones stand out.
     private func bindingLabel(_ trigger: KeyTrigger) -> some View {
         let override = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
         let inherited = layerApp != nil && override == nil
+        let shown = shownBinding(trigger)
         return HStack(spacing: 5) {
             if override != nil {
                 OverrideDot()
             }
-            Text(bindingHelp(trigger))
-                .foregroundColor(inherited || bindingIsOff(trigger) && override == nil ? Palette.muted : Palette.ink)
+            Text(shown?.displayName ?? "—")
+                .foregroundColor(shown == nil ? Palette.muted.opacity(0.5) : inherited ? Palette.muted : Palette.ink)
         }
     }
 
     private func bindingHelp(_ trigger: KeyTrigger) -> String {
-        let binding = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
-            ?? settings.binding(for: trigger, app: nil)
-        return bindingIsOff(trigger) ? "无" : binding?.displayName ?? "无"
+        shownBinding(trigger)?.displayName ?? "无动作"
     }
 
-    private func bindingIsOff(_ trigger: KeyTrigger) -> Bool {
+    /// What `trigger` does in the shown layer; `nil` when it does nothing, whether
+    /// it was never bound or was switched off.
+    private func shownBinding(_ trigger: KeyTrigger) -> ButtonBinding? {
         let binding = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
             ?? settings.binding(for: trigger, app: nil)
-        return binding.map { $0.isDisabled && !trigger.isTap } ?? true
+        return binding?.isDisabled == true ? nil : binding
     }
 
     private func overrideLegend(_ app: String) -> some View {
@@ -263,8 +265,8 @@ struct KeysView: View {
             }
         }
         let actions = trigger == .tap(.microphone)
-            ? [item(ButtonBinding.hardwareFn.displayName, .hardwareFn), item("禁用", .preset(.disabled))]
-            : [PointerMenu.Item(title: trigger.isTap ? "禁用" : "无", isOn: current?.isDisabled ?? true) { clear(trigger) }] +
+            ? [item(ButtonBinding.hardwareFn.displayName, .hardwareFn), item("无动作", .preset(.disabled))]
+            : [PointerMenu.Item(title: "无动作", isOn: current?.isDisabled ?? true) { clear(trigger) }] +
             ButtonAction.allCases.filter { $0 != .disabled && !$0.isClaude }.map { item($0.displayName, .preset($0)) }
         let claude = ButtonAction.allCases.filter(\.isClaude).map { item("Claude：\($0.displayName)", .preset($0)) }
         let sections = [actions, claude, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
