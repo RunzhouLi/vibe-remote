@@ -98,17 +98,21 @@ struct SwitchRow: View {
     }
 }
 
-/// The rounded container used for cards and row groups: an opaque content
-/// surface, never glass. A `tint` washes the card in a state color.
+/// The rounded container used for cards and row groups: frosted glass with a
+/// wash of the card color, so text keeps a steady ground over the clear window
+/// background. Opaque when the system asks for reduced transparency. A `tint`
+/// washes the card in a state color.
 struct CardBackground: ViewModifier {
     var tint: Color?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         content
             .background(
                 ZStack {
-                    Palette.card
+                    Frosted()
+                    Palette.card.opacity(reduceTransparency ? 1 : 0.88)
                     tint?.opacity(0.07)
                 }
             )

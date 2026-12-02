@@ -6,10 +6,10 @@ import SwiftUI
 /// desaturated, so state reads from shape and words before color. State colors
 /// are still spaced in lightness so they stay apart without relying on hue.
 enum Palette {
-    /// Surfaces are opaque so text always reads, and take the desktop picture's
-    /// hue at a saturation too low to name: the window matches the desktop's
-    /// tone without showing the desktop through.
-    static let background = Color(windowBackground)
+    /// Surfaces take the desktop picture's hue at a saturation too low to name.
+    /// WindowBackdrop washes `background` over glass so the desktop shows only as
+    /// soft color; cards lay `card` over frosted glass so text keeps a steady ground.
+    static let background = Color(surface(light: (0.04, 0.955), dark: (0.08, 0.115)))
     static let card = Color(surface(light: (0.015, 0.995), dark: (0.07, 0.155)))
     /// A recessed well inside a card, like the track of a segmented control.
     static let well = Color(surface(light: (0.045, 0.925), dark: (0.09, 0.095)))
@@ -30,9 +30,6 @@ enum Palette {
     static let attention = adaptive(light: 0xCDA65E, dark: 0xC9A468)
     static let broken = adaptive(light: 0xB05D50, dark: 0xBF6A5E)
     static let paused = adaptive(light: 0xA8AAAD, dark: 0x7D8085)
-
-    /// The AppKit window behind every SwiftUI screen.
-    static let windowBackground = surface(light: (0.04, 0.955), dark: (0.08, 0.115))
 
     private static func adaptive(light: Int, dark: Int) -> Color {
         Color(dynamic(light: light, dark: dark))
