@@ -2370,6 +2370,64 @@ do {
             (try? JSONDecoder().decode(ButtonBinding.self, from: JSONEncoder().encode(ButtonBinding.builtinRecipe("claude.sideChat")))) == .builtinRecipe("claude.sideChat"),
         "recipes: generated and shipped recipe bindings survive a save"
     )
+
+    // Two chats with look-alike inputs: only the container focus is in tells them apart.
+    let window = AXNode(role: "AXWindow", title: "Claude", path: "0")
+    let mainChat = AXNode(role: "AXGroup", description: "主对话", path: "0.1")
+    let mainInput = AXNode(role: "AXTextArea", path: "0.1.0")
+    let sideChat = AXNode(role: "AXGroup", description: "侧边对话", path: "0.2")
+    let sideInput = AXNode(role: "AXTextArea", path: "0.2.0")
+    let toolbar = AXNode(role: "AXGroup", description: "工具栏", path: "0.3")
+    func focusing(_ paths: Set<String>) -> [AXNode] {
+        [window, mainChat, mainInput, sideChat, sideInput, toolbar, send].map { node in
+            var node = node
+            node.focused = paths.contains(node.path)
+            return node
+        }
+    }
+    let inSide = focusing(["0", "0.2", "0.2.0"])
+    let inMain = focusing(["0", "0.1", "0.1.0"])
+    let dictation = steps(#"""
+    [{"type":"ifExists","match":{"role":"AXGroup","descriptionContains":["侧边"],"focused":true},
+      "then":[{"type":"selectMenuItem","path":["编辑","开始听写"]}],
+      "else":[{"type":"keys","chord":"cmd+d"}]}]
+    """#)
+    let dictationRecipe = Recipe(app: "com.example", name: "听写", steps: dictation)
+    func runDictation(_ nodes: [AXNode]) -> [String] {
+        let driver = ScriptedDriver(nodes)
+        driver.menus = [["编辑", "开始听写"]]
+        _ = RecipeRunner(driver: driver, recipe: dictationRecipe, shipped: false).execute()
+        return driver.log
+    }
+    let focusPlan = RecipePlanner.plan(dictation, on: inMain)
+    check(
+        runDictation(inSide) == ["menu 编辑>开始听写"] && runDictation(inMain) == ["keys cmd+d"] &&
+            focusPlan[0].text.contains("执行时判断") && focusPlan[0].text.contains("焦点在内") &&
+            !focusPlan.contains { $0.status == .skipped } &&
+            ElementMatch(role: "AXTextArea", focused: false).matches(sideInput) && !ElementMatch(role: "AXTextArea", focused: true).matches(sideInput),
+        "recipes: a branch can test where focus is, and a pre-check leaves both sides open since focus moves"
+    )
+
+    let shown = AXNode.forModel(inSide)
+    let described = ShortcutSession.describe(shown)
+    check(
+        shown.map(\.path) == ["0", "0.1", "0.1.0", "0.2", "0.2.0", "0.2.5"] &&
+            described.contains("0.2 | AXGroup |  | 侧边对话 |  | 焦点") && described.contains("0.1 | AXGroup |  | 主对话 |  | \n"),
+        "recipes: the model sees named containers around inputs and where focus is, but not unrelated groups"
+    )
+
+    let noted = try? parse(#"{"name":"听写","notes":" 侧边对话还没实现 ","steps":[{"type":"keys","chord":"cmd+d"}]}"#).get()
+    let notedWire = String(decoding: (try? JSONEncoder().encode(noted)) ?? Data(), as: UTF8.self)
+    let chat = ShortcutSession(app: "com.example", appName: "Example", request: "听写", snapshot: inMain, now: t0)
+    chat.recordReply("焦点判断现在做不到", at: t0)
+    chat.recordFeedback(results: "unused", said: "那就加上", at: t0)
+    check(
+        noted?.notes == "侧边对话还没实现" && !notedWire.contains("notes") &&
+            Array(chat.messages.dropFirst(2)).map(\.role) == ["assistant", "user"] &&
+            chat.messages[2].content == "焦点判断现在做不到" && chat.messages[3].content == "那就加上" &&
+            ShortcutSession.systemPrompt.contains("focused") && ShortcutSession.systemPrompt.contains("notes"),
+        "recipes: notes say what a recipe leaves out without being saved, and a text answer is kept as a turn of its own"
+    )
 }
 
 print("RESULT passed=\(passed) failed=\(failed)")

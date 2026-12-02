@@ -13,8 +13,6 @@ enum AXTree {
     static let maxDepth = 60
     /// Bounds a walk through a runaway tree; Claude's window measured 824 nodes.
     static let maxNodes = 5000
-    /// Actionable elements sent to the model at most.
-    static let modelLimit = 300
 
     static func read(app bundleID: String) -> Live? {
         guard let root = root(bundleID) else { return nil }
@@ -25,9 +23,9 @@ enum AXTree {
         return walk(root)
     }
 
-    /// The actionable part of `live`, masked, as the model sees it.
+    /// What the model sees of `live`; see `AXNode.forModel`.
     static func forModel(_ live: Live) -> [AXNode] {
-        Array(live.nodes.filter(\.isActionable).prefix(modelLimit).map(\.forModel))
+        AXNode.forModel(live.nodes)
     }
 
     /// The path `recipe` would take on the screen as it is now, without doing
@@ -56,6 +54,7 @@ enum AXTree {
 
     private static func walk(_ root: AXUIElement) -> Live? {
         guard let window = element(root, kAXFocusedWindowAttribute) ?? element(root, kAXMainWindowAttribute) else { return nil }
+        let focusChain = focusChain(root)
         var nodes: [AXNode] = []
         var elements: [AXUIElement] = []
         func visit(_ element: AXUIElement, path: String, depth: Int) {
@@ -67,13 +66,21 @@ enum AXTree {
                 description: string(element, kAXDescriptionAttribute) ?? "",
                 identifier: string(element, kAXIdentifierAttribute),
                 enabled: (value(element, kAXEnabledAttribute) as? Bool) ?? true,
-                path: path
+                path: path,
+                focused: focusChain.contains { CFEqual($0, element) }
             ))
             elements.append(element)
             children(element).enumerated().forEach { visit($1, path: "\(path).\($0)", depth: depth + 1) }
         }
         visit(window, path: "0", depth: 0)
         return Live(nodes: nodes, elements: elements)
+    }
+
+    /// The focused element and its ancestors. The app keeps its focus while
+    /// another app is in front, so this also works from the composer.
+    private static func focusChain(_ root: AXUIElement) -> [AXUIElement] {
+        guard let first = element(root, kAXFocusedUIElementAttribute) else { return [] }
+        return Array(sequence(first: first) { element($0, kAXParentAttribute) }.prefix(maxDepth))
     }
 
     /// In AppKit's bottom-left screen coordinates.

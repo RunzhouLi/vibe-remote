@@ -48,6 +48,13 @@ struct ToolCall: Codable, Equatable {
     }
 }
 
+/// What one turn produced: the tool call, or text when the model chose to talk.
+/// Providers that think first may drop a forced `tool_choice`, so text is normal.
+enum ModelReply: Equatable {
+    case call(ToolCall)
+    case text(String)
+}
+
 enum ModelError: LocalizedError, Equatable {
     case unreachable(String)
     case unauthorized
@@ -59,7 +66,7 @@ enum ModelError: LocalizedError, Equatable {
         case let .unreachable(reason): return "连不上模型服务：\(reason)"
         case .unauthorized: return "模型服务要求密钥（401），在模型设置里填写后再试"
         case let .http(code, body): return "模型服务返回 \(code)：\(body.prefix(200))"
-        case let .noToolCall(text): return "模型没有按格式返回配方：\(text.prefix(200))"
+        case let .noToolCall(body): return "模型没有返回内容：\(body.prefix(200))"
         }
     }
 }
@@ -83,13 +90,13 @@ enum ModelProvider {
         return list.data.filter(\.canCallTools)
     }
 
-    /// One chat completion that must call `tool`; returns that call.
+    /// One chat completion asked to call `tool`; returns that call or the text answer.
     static func callTool(
         _ endpoint: ModelEndpoint,
         model: String,
         messages: [ChatMessage],
         tool: [String: Any]
-    ) async throws -> ToolCall {
+    ) async throws -> ModelReply {
         struct Response: Decodable {
             struct Choice: Decodable { let message: ChatMessage }
             let choices: [Choice]
@@ -109,10 +116,10 @@ enum ModelProvider {
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data = try await send(urlRequest)
         let message = (try? decoder.decode(Response.self, from: data))?.choices.first?.message
-        guard let call = message?.toolCalls?.first(where: { $0.function.name == name }) else {
-            throw ModelError.noToolCall(message?.content ?? String(decoding: data, as: UTF8.self))
-        }
-        return call
+        if let call = message?.toolCalls?.first(where: { $0.function.name == name }) { return .call(call) }
+        let text = (message?.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ModelError.noToolCall(String(decoding: data, as: UTF8.self)) }
+        return .text(text)
     }
 
     static let encoder: JSONEncoder = {
