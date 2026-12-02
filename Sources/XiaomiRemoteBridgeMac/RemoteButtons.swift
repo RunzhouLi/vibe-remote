@@ -35,6 +35,10 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// Holding Power is handled below any event tap (macOS sleeps), and holding
+    /// the microphone is voice, so neither can carry a hold gesture.
+    var canHold: Bool { self != .power && self != .microphone }
+
     var displayName: String {
         switch self {
         case .microphone: return "语音键"
@@ -76,7 +80,7 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-enum RemoteNativeEvent: Equatable {
+enum RemoteNativeEvent: Hashable {
     case keyboard(keyCode: UInt16)
     case systemKey(type: Int32)
 }
@@ -104,8 +108,29 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case volumeMute
     case playPause
     case toggleMicrophone
+    // Claude desktop, Code tab (shortcuts read from Claude 6.28899.6).
+    case claudeModelMenu
+    case claudeEffortMenu
+    case claudeSideChat
+    case claudeRecentSessions
 
     var id: String { rawValue }
+
+    var isClaude: Bool {
+        switch self {
+        case .claudeModelMenu, .claudeEffortMenu, .claudeSideChat, .claudeRecentSessions: return true
+        default: return false
+        }
+    }
+
+    /// Actions that open a list which stays up while a modifier is held.
+    var heldSwitcher: HeldSwitcher? {
+        switch self {
+        case .appSwitcher: return .apps
+        case .claudeRecentSessions: return .claudeSessions
+        default: return nil
+        }
+    }
 
     var displayName: String {
         switch self {
@@ -126,6 +151,10 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .volumeMute: return "系统静音"
         case .playPause: return "播放 / 暂停"
         case .toggleMicrophone: return "切换麦克风"
+        case .claudeModelMenu: return "切换模型"
+        case .claudeEffortMenu: return "推理强度"
+        case .claudeSideChat: return "By the way 侧聊"
+        case .claudeRecentSessions: return "最近会话"
         }
     }
 }
@@ -244,7 +273,7 @@ enum KeyTrigger: Hashable {
         guard parts.count == 2, let button = RemoteButton(rawValue: String(parts[1])) else { return nil }
         switch parts[0] {
         case "tap": self = .tap(button)
-        case "hold": self = .hold(button)
+        case "hold" where button.canHold: self = .hold(button)
         case "doubleTap": self = .doubleTap(button)
         default: return nil
         }
@@ -272,6 +301,14 @@ struct ButtonBindingLayers: Equatable {
 
     static let claudeDesktopBundleID = "com.anthropic.claudefordesktop"
 
+    static let claudeLayer: [KeyTrigger: ButtonBinding] = [
+        .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
+        .hold(.menu): .preset(.claudeModelMenu),
+        .doubleTap(.menu): .preset(.claudeEffortMenu),
+        .hold(.ok): .preset(.claudeSideChat),
+        .hold(.home): .preset(.claudeRecentSessions),
+    ]
+
     static let defaults = ButtonBindingLayers(
         global: [
             .tap(.microphone): .hardwareFn,
@@ -290,9 +327,7 @@ struct ButtonBindingLayers: Equatable {
             .hold(.tv): .preset(.toggleMicrophone),
         ],
         appOverrides: [
-            claudeDesktopBundleID: [
-                .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
-            ],
+            claudeDesktopBundleID: claudeLayer,
         ]
     )
 }
@@ -361,10 +396,17 @@ enum VoiceContinuation {
     }
 }
 
-/// What a remote key does while the ⌘-Tab switcher is open. `nil` means the key
+/// A system list that stays open only while its modifier is held: ⌘-Tab for
+/// apps, ⌃-Tab for Claude's recent sessions.
+enum HeldSwitcher: Equatable {
+    case apps
+    case claudeSessions
+}
+
+/// What a remote key does while a held switcher is open. `nil` means the key
 /// is not part of the switcher: the selection is committed and the key then does
 /// its usual job.
-enum AppSwitcherCommand: Equatable {
+enum SwitcherCommand: Equatable {
     case next
     case previous
     case commit
@@ -372,13 +414,16 @@ enum AppSwitcherCommand: Equatable {
     /// Swallowed so a stray press cannot close the switcher by surprise.
     case ignore
 
-    init?(_ button: RemoteButton) {
-        switch button {
-        case .home, .right: self = .next
-        case .left: self = .previous
-        case .ok: self = .commit
-        case .back: self = .cancel
-        case .up, .down: self = .ignore
+    /// ⌘-Tab is a row of icons, so Up/Down are swallowed there (Down would
+    /// open the app's windows). Claude's recent sessions are a column, so Up/Down
+    /// step through it too.
+    init?(_ button: RemoteButton, in switcher: HeldSwitcher) {
+        switch (button, switcher) {
+        case (.home, _), (.right, _), (.down, .claudeSessions): self = .next
+        case (.left, _), (.up, .claudeSessions): self = .previous
+        case (.ok, _): self = .commit
+        case (.back, _): self = .cancel
+        case (.up, .apps), (.down, .apps): self = .ignore
         default: return nil
         }
     }

@@ -10,24 +10,27 @@ enum KeyboardInjector {
         AXIsProcessTrusted()
     }
 
-    /// The ⌘-Tab switcher stays open only while ⌘ is really down: any event
-    /// without the ⌘ flag reads as ⌘ released and commits. So a remote session
-    /// presses ⌘ for real, moves with ⌘-flagged keys, and commits by letting go.
-    static func switcher(_ command: AppSwitcherCommand) {
+    /// A held switcher stays open only while its modifier is really down: any
+    /// event without that flag reads as a release and commits. So a remote
+    /// session presses the modifier for real, moves with flagged keys, and
+    /// commits by letting go.
+    static func switcher(_ command: SwitcherCommand, in switcher: HeldSwitcher) {
+        let flag = switcher.flag
         switch command {
-        case .next: postKey(code: 48, flags: .maskCommand)
-        case .previous: postKey(code: 123, flags: .maskCommand)
-        case .cancel: postKey(code: 53, flags: .maskCommand)
+        case .next: postKey(code: 48, flags: flag)
+        case .previous where switcher == .apps: postKey(code: 123, flags: flag)
+        case .previous: postKey(code: 48, flags: flag.union(.maskShift))
+        case .cancel: postKey(code: 53, flags: flag)
         case .commit, .ignore: break
         }
     }
 
-    static func setCommandHeld(_ held: Bool) {
+    static func setModifierHeld(_ held: Bool, for switcher: HeldSwitcher) {
         guard let source = CGEventSource(stateID: .hidSystemState),
-              let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: held)
+              let event = CGEvent(keyboardEventSource: source, virtualKey: switcher.modifierKey, keyDown: held)
         else { return }
         event.type = .flagsChanged
-        event.flags = held ? .maskCommand : []
+        event.flags = held ? switcher.flag : []
         event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
         event.post(tap: .cghidEventTap)
     }
@@ -69,6 +72,14 @@ enum KeyboardInjector {
             postKey(code: 109, flags: .maskShift)
         case .appSwitcher:
             postKey(code: 48, flags: .maskCommand)
+        case .claudeRecentSessions:
+            postKey(code: 48, flags: .maskControl)
+        case .claudeModelMenu:
+            postKey(code: 34, flags: [.maskCommand, .maskShift])
+        case .claudeEffortMenu:
+            postKey(code: 14, flags: [.maskCommand, .maskShift])
+        case .claudeSideChat:
+            postKey(code: 41, flags: .maskCommand)
         case .mouseRightClick:
             return postRightClick()
         case .volumeUp:
@@ -206,5 +217,21 @@ enum KeyboardInjector {
         guard let cgEvent = event.cgEvent else { return }
         cgEvent.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
         cgEvent.post(tap: CGEventTapLocation.cghidEventTap)
+    }
+}
+
+private extension HeldSwitcher {
+    var flag: CGEventFlags {
+        switch self {
+        case .apps: return .maskCommand
+        case .claudeSessions: return .maskControl
+        }
+    }
+
+    var modifierKey: CGKeyCode {
+        switch self {
+        case .apps: return 55
+        case .claudeSessions: return 59
+        }
     }
 }

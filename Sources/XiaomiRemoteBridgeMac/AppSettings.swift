@@ -94,6 +94,8 @@ final class AppSettings: ObservableObject {
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let voiceTestPassed = "voiceTestPassed"
         static let voiceContinuationGrace = "voiceContinuationGrace"
+        // Bumped when the Claude layer gains defaults; v2 moved side chat off Power.
+        static let claudeActionsSeeded = "claudeActionsSeeded2"
     }
 
     private let defaults: UserDefaults
@@ -242,6 +244,15 @@ final class AppSettings: ObservableObject {
         if legacyLayers != nil {
             defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
             defaults.removeObject(forKey: Keys.legacyButtonBindingLayers)
+        }
+        // Layers saved before the Claude actions existed gain their defaults once,
+        // only on triggers the user left unbound.
+        if !defaults.bool(forKey: Keys.claudeActionsSeeded) {
+            let bundleID = ButtonBindingLayers.claudeDesktopBundleID
+            bindingLayers.appOverrides[bundleID, default: [:]]
+                .merge(ButtonBindingLayers.claudeLayer) { kept, _ in kept }
+            defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
+            defaults.set(true, forKey: Keys.claudeActionsSeeded)
         }
     }
 

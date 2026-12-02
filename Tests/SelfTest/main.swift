@@ -820,11 +820,40 @@ check(
         MicrophonePermissionNextStep.resolve(for: .restricted) == .openSystemSettings,
     "Mac Fn microphone permission button requests once and opens Settings for every decided state"
 )
+do {
+    let suiteName = "XiaomiRemoteBridgeMacSelfTest.claudeSeed.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let claude = ButtonBindingLayers.claudeDesktopBundleID
+    let saved = ButtonBindingLayers(global: [:], appOverrides: [claude: [.hold(.menu): .preset(.escape)]])
+    defaults.set(try! JSONEncoder().encode(saved), forKey: "keyTriggerLayers")
+    let seeded = AppSettings(defaults: defaults)
+    seeded.clearBinding(for: .hold(.ok), app: claude)
+    let layer = AppSettings(defaults: defaults).bindingLayers.appOverrides[claude]
+    check(
+        layer?[.hold(.menu)] == .preset(.escape) && layer?[.hold(.home)] == .preset(.claudeRecentSessions) &&
+            layer?[.hold(.ok)] == nil,
+        "saved layers gain the Claude actions once, never over a user binding and never again after a removal"
+    )
+}
 check(
-    AppSwitcherCommand(.home) == .next && AppSwitcherCommand(.right) == .next &&
-        AppSwitcherCommand(.left) == .previous && AppSwitcherCommand(.ok) == .commit &&
-        AppSwitcherCommand(.back) == .cancel && AppSwitcherCommand(.up) == .ignore &&
-        AppSwitcherCommand(.microphone) == nil && AppSwitcherCommand(.menu) == nil,
+    KeyTrigger(storageKey: "hold:power") == nil && KeyTrigger(storageKey: "hold:microphone") == nil &&
+        KeyTrigger(storageKey: "hold:ok") == .hold(.ok),
+    "a stored hold on Power (macOS sleeps) or the microphone is dropped on load"
+)
+check(
+    ButtonAction.appSwitcher.heldSwitcher == .apps && ButtonAction.claudeRecentSessions.heldSwitcher == .claudeSessions &&
+        ButtonAction.claudeModelMenu.heldSwitcher == nil,
+    "app switching holds ⌘ and Claude recent sessions hold ⌃"
+)
+check(
+    SwitcherCommand(.home, in: .apps) == .next && SwitcherCommand(.right, in: .apps) == .next &&
+        SwitcherCommand(.left, in: .apps) == .previous && SwitcherCommand(.ok, in: .apps) == .commit &&
+        SwitcherCommand(.back, in: .apps) == .cancel && SwitcherCommand(.up, in: .apps) == .ignore &&
+        SwitcherCommand(.down, in: .apps) == .ignore &&
+        SwitcherCommand(.down, in: .claudeSessions) == .next && SwitcherCommand(.up, in: .claudeSessions) == .previous &&
+        SwitcherCommand(.right, in: .claudeSessions) == .next && SwitcherCommand(.ok, in: .claudeSessions) == .commit &&
+        SwitcherCommand(.microphone, in: .apps) == nil && SwitcherCommand(.menu, in: .claudeSessions) == nil,
     "the open app switcher steers with Home/arrows, commits on OK, cancels on Back, and lets other keys commit then act"
 )
 if let defaults = UserDefaults(suiteName: suiteName) {
@@ -1019,9 +1048,13 @@ check(
     ] && ButtonBindingLayers.defaults.appOverrides == [
         "com.anthropic.claudefordesktop": [
             .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
+            .hold(.menu): .preset(.claudeModelMenu),
+            .doubleTap(.menu): .preset(.claudeEffortMenu),
+            .hold(.ok): .preset(.claudeSideChat),
+            .hold(.home): .preset(.claudeRecentSessions),
         ],
     ],
-    "default global layer, hold TV toggles the microphone, and Claude desktop microphone ⌘D seed"
+    "default global layer, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat and recent sessions"
 )
 let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
 let defaultLayers = ButtonBindingLayers.defaults
@@ -1143,7 +1176,7 @@ do {
             reloaded.binding(for: .tap(.back), app: nil) == .preset(.deleteBackward) &&
             reloaded.binding(for: .hold(.tv), app: nil) == nil &&
             reloaded.bindingLayers.appOverrides["com.example.Empty"] == [:] &&
-            reloaded.bindingLayers.appOverrides[claudeApp] == [:],
+            reloaded.bindingLayers.appOverrides[claudeApp] == ButtonBindingLayers.claudeLayer.filter { $0.key != .tap(.microphone) },
         "global edits, gestures, app overrides, empty layers, a removed hold, and a cleared seed survive a reload"
     )
     reloaded.removeAppLayer("com.example.Editor")
@@ -1197,10 +1230,10 @@ do {
             migrated.binding(for: .tap(.back), app: nil) == .preset(.deleteBackward) &&
             migrated.binding(for: .hold(.tv), app: nil) == .preset(.toggleMicrophone) &&
             migrated.appOverrides == [
-                claudeApp: [.tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command))],
+                claudeApp: ButtonBindingLayers.claudeLayer,
                 "com.example.Editor": [.tap(.back): .preset(.disabled)],
             ],
-        "legacy per-button layers migrate to taps, keep the Claude override, and gain the default hold TV"
+        "legacy per-button layers migrate to taps, keep the Claude override, and gain the default hold TV and Claude actions"
     )
     check(
         defaults.data(forKey: "buttonBindingLayers") == nil &&

@@ -73,8 +73,8 @@ final class HIDRemoteMonitor {
     /// 60 s; pressing the key again before it runs continues the same recording.
     private var voiceContinuation: DispatchWorkItem?
     private var heldVoiceChord = HeldKeyChordLatch()
-    /// Set while the ⌘-Tab switcher is open with ⌘ held; firing it commits.
-    private var appSwitcherIdle: DispatchWorkItem?
+    /// The switcher open with its modifier held; firing `idle` commits it.
+    private var openSwitcher: (switcher: HeldSwitcher, idle: DispatchWorkItem)?
     /// Keys whose press the switcher consumed, so their release skips gestures.
     private var switcherConsumed = Set<RemoteButton>()
     private var gestures = KeyGestureEngine()
@@ -153,7 +153,7 @@ final class HIDRemoteMonitor {
         repeatTimers.removeAll()
         resetGestures()
         releaseHeldVoiceChord()
-        closeAppSwitcher()
+        closeSwitcher()
         // Forget held usages so a later release does not try to re-arm the
         // suppressor, and so no repeat can resume. Injected key/system events are
         // atomic down+up pairs, so there is no held synthetic key to release.
@@ -263,7 +263,7 @@ final class HIDRemoteMonitor {
         resetGestures()
         activeUsages.removeAll()
         releaseHeldVoiceChord()
-        closeAppSwitcher()
+        closeSwitcher()
         forceReleaseVoiceKey()
         eventSuppressor.stop()
         if let activeDevice {
@@ -456,13 +456,13 @@ final class HIDRemoteMonitor {
             if !activeDeviceIsSeized {
                 eventSuppressor.arm(button: button, edge: .down)
             }
-            if appSwitcherIdle != nil {
-                if let command = AppSwitcherCommand(button) {
+            if let open = openSwitcher {
+                if let command = SwitcherCommand(button, in: open.switcher) {
                     switcherConsumed.insert(button)
-                    drive(command)
+                    drive(command, in: open.switcher)
                     continue
                 }
-                closeAppSwitcher()
+                closeSwitcher()
             }
             guard button == .microphone else {
                 let firings = gestures.keyDown(button, at: now) { layerAtGestureStart?() ?? [:] }
@@ -502,14 +502,14 @@ final class HIDRemoteMonitor {
         for firing in firings {
             if firing.binding == .preset(.toggleMicrophone) {
                 onToggleMicrophone?()
-            } else if firing.binding == .preset(.appSwitcher) {
+            } else if case let .preset(action) = firing.binding, let switcher = action.heldSwitcher {
                 guard KeyboardInjector.isAccessibilityTrusted else {
                     failForLostAccessibility()
                     return false
                 }
-                KeyboardInjector.setCommandHeld(true)
-                drive(.next)
-                AppLogger.shared.write("HID SWITCHER open")
+                KeyboardInjector.setModifierHeld(true, for: switcher)
+                drive(.next, in: switcher)
+                AppLogger.shared.write("HID SWITCHER open \(action.rawValue)")
             } else if !KeyboardInjector.send(firing.binding) {
                 failForLostAccessibility()
                 return false
@@ -525,24 +525,24 @@ final class HIDRemoteMonitor {
     }
 
     /// Moves or ends the open switcher, then restarts its idle commit.
-    private func drive(_ command: AppSwitcherCommand) {
-        KeyboardInjector.switcher(command)
+    private func drive(_ command: SwitcherCommand, in switcher: HeldSwitcher) {
+        KeyboardInjector.switcher(command, in: switcher)
+        openSwitcher?.idle.cancel()
+        let idle = DispatchWorkItem { [weak self] in self?.closeSwitcher() }
+        openSwitcher = (switcher, idle)
         guard command != .commit, command != .cancel else {
-            closeAppSwitcher()
+            closeSwitcher()
             return
         }
-        appSwitcherIdle?.cancel()
-        let idle = DispatchWorkItem { [weak self] in self?.closeAppSwitcher() }
-        appSwitcherIdle = idle
-        DispatchQueue.main.asyncAfter(deadline: .now() + AppSwitcherCommand.idleCommit, execute: idle)
+        DispatchQueue.main.asyncAfter(deadline: .now() + SwitcherCommand.idleCommit, execute: idle)
     }
 
-    /// Lets ⌘ go, which commits the switcher (or ends it after a cancel).
-    private func closeAppSwitcher() {
-        guard let idle = appSwitcherIdle else { return }
-        idle.cancel()
-        appSwitcherIdle = nil
-        KeyboardInjector.setCommandHeld(false)
+    /// Lets the modifier go, which commits the switcher (or ends it after a cancel).
+    private func closeSwitcher() {
+        guard let open = openSwitcher else { return }
+        open.idle.cancel()
+        openSwitcher = nil
+        KeyboardInjector.setModifierHeld(false, for: open.switcher)
         AppLogger.shared.write("HID SWITCHER close")
     }
 

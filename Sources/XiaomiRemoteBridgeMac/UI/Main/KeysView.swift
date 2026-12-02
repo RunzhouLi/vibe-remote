@@ -93,8 +93,10 @@ struct KeysView: View {
         } else {
             triggerRow(.tap(selected)) { Text("单击") }
             Divider().padding(.leading, 18)
-            triggerRow(.hold(selected)) { Text("长按") }
-            Divider().padding(.leading, 18)
+            if selected.canHold {
+                triggerRow(.hold(selected)) { Text("长按") }
+                Divider().padding(.leading, 18)
+            }
             triggerRow(.doubleTap(selected)) { Text("双击") }
         }
     }
@@ -143,8 +145,9 @@ struct KeysView: View {
         let actions = trigger == .tap(.microphone)
             ? [item(ButtonBinding.hardwareFn.displayName, .hardwareFn), item("禁用", .preset(.disabled))]
             : [PointerMenu.Item(title: trigger.isTap ? "禁用" : "无", isOn: current?.isDisabled ?? true) { clear(trigger) }] +
-            ButtonAction.allCases.filter { $0 != .disabled }.map { item($0.displayName, .preset($0)) }
-        let sections = [actions, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
+            ButtonAction.allCases.filter { $0 != .disabled && !$0.isClaude }.map { item($0.displayName, .preset($0)) }
+        let claude = ButtonAction.allCases.filter(\.isClaude).map { item("Claude：\($0.displayName)", .preset($0)) }
+        let sections = [actions, claude, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
         guard let app = layerApp else { return sections }
         return sections + [[
             PointerMenu.Item(title: "跟随全局", isOn: settings.bindingLayers.appOverrides[app]?[trigger] == nil) {

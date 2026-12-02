@@ -28,6 +28,10 @@ final class KeyboardEventSuppressor {
 
     private let lock = NSLock()
     private var pendingEvents: [PendingEvent] = []
+    /// Remote keys now held. macOS auto-repeats a held key, and those repeats
+    /// arrive long after the armed press; left through, a held Menu key opens a
+    /// context menu and a held Home key closes a switcher it just opened.
+    private var heldEvents = Set<RemoteNativeEvent>()
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
@@ -70,6 +74,7 @@ final class KeyboardEventSuppressor {
     func stop() {
         lock.lock()
         pendingEvents.removeAll()
+        heldEvents.removeAll()
         lock.unlock()
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
@@ -86,6 +91,11 @@ final class KeyboardEventSuppressor {
         guard let nativeEvent = button.nativeEvent else { return }
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
+        if edge == .down {
+            heldEvents.insert(nativeEvent)
+        } else {
+            heldEvents.remove(nativeEvent)
+        }
         pendingEvents.removeAll { $0.expiresAt <= now }
         pendingEvents.append(PendingEvent(
             event: nativeEvent,
@@ -112,6 +122,10 @@ final class KeyboardEventSuppressor {
 
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
+        if descriptor.isRepeat, heldEvents.contains(descriptor.event) {
+            lock.unlock()
+            return true
+        }
         pendingEvents.removeAll { $0.expiresAt <= now }
         guard let matchIndex = pendingEvents.firstIndex(where: {
             $0.event == descriptor.event && $0.edge == descriptor.edge
@@ -127,7 +141,7 @@ final class KeyboardEventSuppressor {
     private func descriptor(
         type: CGEventType,
         event: CGEvent
-    ) -> (event: RemoteNativeEvent, edge: RemoteEventEdge)? {
+    ) -> (event: RemoteNativeEvent, edge: RemoteEventEdge, isRepeat: Bool)? {
         if type.rawValue == Self.systemDefinedEventTypeRawValue {
             guard let nsEvent = NSEvent(cgEvent: event) else { return nil }
             let systemKeyType = Int32((nsEvent.data1 & 0xFFFF_0000) >> 16)
@@ -138,13 +152,17 @@ final class KeyboardEventSuppressor {
             case 0xB: edge = .up
             default: return nil
             }
-            return (.systemKey(type: systemKeyType), edge)
+            return (.systemKey(type: systemKeyType), edge, nsEvent.data1 & 0x1 != 0)
         }
 
         switch type {
         case .keyDown, .keyUp:
             let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-            return (.keyboard(keyCode: keyCode), type == .keyDown ? .down : .up)
+            return (
+                .keyboard(keyCode: keyCode),
+                type == .keyDown ? .down : .up,
+                event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            )
         default:
             return nil
         }
