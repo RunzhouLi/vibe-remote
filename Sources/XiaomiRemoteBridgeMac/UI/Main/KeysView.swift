@@ -7,7 +7,8 @@ import SwiftUI
 struct KeysView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
-    /// The key last picked on the remote or a card; its line and key stay lit.
+    /// A key picked on the photo, or whose action menu is open. It stays lit only
+    /// that long: until the menu closes or the pointer moves onto a card.
     @State private var selected: RemoteButton?
     @State private var hovered: RemoteButton?
     @State private var recording: KeyTrigger?
@@ -141,7 +142,10 @@ struct KeysView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(isLit ? Palette.accent : Color.clear, lineWidth: 2)
         )
-        .onHover { hovered = $0 ? button : (hovered == button ? nil : hovered) }
+        .onHover { isIn in
+            hovered = isIn ? button : (hovered == button ? nil : hovered)
+            if isIn { selected = nil }
+        }
     }
 
     /// The voice key only holds to talk; keys without a long press get no cell for it.
@@ -153,7 +157,9 @@ struct KeysView: View {
     private func cell(_ trigger: KeyTrigger) -> some View {
         Button {
             selected = trigger.button
+            // Blocks until the menu closes.
             PointerMenu.show(menu(for: trigger))
+            selected = nil
         } label: {
             VStack(spacing: 3) {
                 Text(trigger == .tap(.microphone) ? "按住" : gestureName(trigger))
