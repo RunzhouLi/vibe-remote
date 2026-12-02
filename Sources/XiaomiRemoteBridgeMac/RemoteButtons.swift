@@ -316,6 +316,15 @@ struct ButtonBindingLayers: Equatable {
         .hold(.back): .preset(.claudeNewSessionInFolder),
     ]
 
+    /// Former tap defaults that did not do what they promised: ⇧Tab moves
+    /// accessibility focus in Claude's desktop app rather than switching modes,
+    /// and ⌃O only means something in the terminal. Layers still holding them
+    /// unchanged are switched off once.
+    static let retiredTapDefaults: [KeyTrigger: ButtonBinding] = [
+        .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
+        .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+    ]
+
     static let defaults = ButtonBindingLayers(
         global: [
             .tap(.microphone): .hardwareFn,
@@ -329,8 +338,8 @@ struct ButtonBindingLayers: Equatable {
             .tap(.volumeUp): .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
             .tap(.home): .preset(.appSwitcher),
             .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
-            .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
-            .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+            .tap(.menu): .preset(.disabled),
+            .tap(.tv): .preset(.disabled),
             .hold(.tv): .preset(.toggleMicrophone),
         ],
         appOverrides: [
