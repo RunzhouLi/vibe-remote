@@ -108,33 +108,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case volumeMute
     case playPause
     case toggleMicrophone
-    // Claude desktop, Code tab (shortcuts read from Claude 6.28899.6).
-    case claudeModelMenu
-    case claudeEffortMenu
-    case claudeSideChat
-    case claudeRecentSessions
-    case claudeNewSession
-    case claudeNewSessionInFolder
 
     var id: String { rawValue }
-
-    var isClaude: Bool {
-        switch self {
-        case .claudeModelMenu, .claudeEffortMenu, .claudeSideChat, .claudeRecentSessions,
-             .claudeNewSession, .claudeNewSessionInFolder:
-            return true
-        default: return false
-        }
-    }
-
-    /// Actions that open a list which stays up while a modifier is held.
-    var heldSwitcher: HeldSwitcher? {
-        switch self {
-        case .appSwitcher: return .apps
-        case .claudeRecentSessions: return .claudeSessions
-        default: return nil
-        }
-    }
 
     var displayName: String {
         switch self {
@@ -155,12 +130,6 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .volumeMute: return "系统静音"
         case .playPause: return "播放 / 暂停"
         case .toggleMicrophone: return "切换麦克风"
-        case .claudeModelMenu: return "切换模型"
-        case .claudeEffortMenu: return "推理强度"
-        case .claudeSideChat: return "By the way 侧聊"
-        case .claudeRecentSessions: return "最近会话"
-        case .claudeNewSession: return "新建会话"
-        case .claudeNewSessionInFolder: return "新建会话，再按选目录"
         }
     }
 }
@@ -200,21 +169,43 @@ enum ButtonBinding: Codable, Equatable {
     case hardwareFn
     /// A shortcut generated from what the user said; see docs/VOICE_SHORTCUTS.md.
     case recipe(Recipe)
+    /// A recipe shipped with the app, by id, so app updates fix it in place.
+    case builtinRecipe(String)
 
-    private enum CodingKeys: String, CodingKey { case type, action, chord, recipe }
-    private enum Kind: String, Codable { case preset, shortcut, hardwareFn, recipe }
+    private enum CodingKeys: String, CodingKey { case type, action, chord, recipe, id }
+    private enum Kind: String, Codable { case preset, shortcut, hardwareFn, recipe, builtinRecipe }
+
+    /// The Claude actions that became shipped recipes, by their old stored names.
+    private static let retiredClaudeActions = [
+        "claudeModelMenu": "claude.modelMenu",
+        "claudeEffortMenu": "claude.effortMenu",
+        "claudeSideChat": "claude.sideChat",
+        "claudeRecentSessions": "claude.recentSessions",
+        "claudeNewSession": "claude.newSession",
+        "claudeNewSessionInFolder": "claude.newSessionInFolder",
+    ]
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(Kind.self, forKey: .type) {
         case .preset:
-            self = .preset(try container.decode(ButtonAction.self, forKey: .action))
+            let raw = try container.decode(String.self, forKey: .action)
+            if let id = Self.retiredClaudeActions[raw] {
+                self = .builtinRecipe(id)
+                return
+            }
+            guard let action = ButtonAction(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: .action, in: container, debugDescription: "unknown action \(raw)")
+            }
+            self = .preset(action)
         case .shortcut:
             self = .shortcut(try container.decode(KeyChord.self, forKey: .chord))
         case .hardwareFn:
             self = .hardwareFn
         case .recipe:
             self = .recipe(try container.decode(Recipe.self, forKey: .recipe))
+        case .builtinRecipe:
+            self = .builtinRecipe(try container.decode(String.self, forKey: .id))
         }
     }
 
@@ -232,6 +223,9 @@ enum ButtonBinding: Codable, Equatable {
         case let .recipe(recipe):
             try container.encode(Kind.recipe, forKey: .type)
             try container.encode(recipe, forKey: .recipe)
+        case let .builtinRecipe(id):
+            try container.encode(Kind.builtinRecipe, forKey: .type)
+            try container.encode(id, forKey: .id)
         }
     }
 
@@ -241,7 +235,31 @@ enum ButtonBinding: Codable, Equatable {
         case let .shortcut(chord): return chord.displayName
         case .hardwareFn: return "按住说话"
         case let .recipe(recipe): return recipe.name
+        case let .builtinRecipe(id): return BuiltinRecipes.recipe(id)?.name ?? "内置捷径不可用"
         }
+    }
+
+    /// The recipe this binding runs, shipped or generated.
+    var recipe: Recipe? {
+        switch self {
+        case let .recipe(recipe): return recipe
+        case let .builtinRecipe(id): return BuiltinRecipes.recipe(id)
+        default: return nil
+        }
+    }
+
+    /// Shipped recipes may use steps generated ones may not, such as `switcher`.
+    var isShipped: Bool {
+        if case .builtinRecipe = self { return true }
+        return false
+    }
+
+    /// The switcher this binding opens, if it opens one: ⌘-Tab, or a recipe that
+    /// ends in a `switcher` step.
+    var heldSwitcher: HeldSwitcher? {
+        if self == .preset(.appSwitcher) { return .apps }
+        guard case let .switcher(switcher)? = recipe?.steps.last else { return nil }
+        return switcher
     }
 
     var isDisabled: Bool {
@@ -317,11 +335,11 @@ struct ButtonBindingLayers: Equatable {
 
     static let claudeLayer: [KeyTrigger: ButtonBinding] = [
         .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
-        .hold(.menu): .preset(.claudeModelMenu),
-        .doubleTap(.menu): .preset(.claudeEffortMenu),
-        .hold(.ok): .preset(.claudeSideChat),
-        .hold(.home): .preset(.claudeRecentSessions),
-        .hold(.back): .preset(.claudeNewSessionInFolder),
+        .hold(.menu): .builtinRecipe("claude.modelMenu"),
+        .doubleTap(.menu): .builtinRecipe("claude.effortMenu"),
+        .hold(.ok): .builtinRecipe("claude.sideChat"),
+        .hold(.home): .builtinRecipe("claude.recentSessions"),
+        .hold(.back): .builtinRecipe("claude.newSessionInFolder"),
     ]
 
     /// Former tap defaults that did not do what they promised: ⇧Tab moves
@@ -420,11 +438,23 @@ enum VoiceContinuation {
     }
 }
 
-/// A system list that stays open only while its modifier is held: ⌘-Tab for
-/// apps, ⌃-Tab for Claude's recent sessions.
-enum HeldSwitcher: Equatable {
-    case apps
-    case claudeSessions
+/// A list that stays open only while one modifier is held, stepped by pressing
+/// a key with it: ⌘-Tab for apps, ⌃-Tab for Claude's recent sessions. Recipes
+/// open one with a `switcher` step.
+struct HeldSwitcher: Equatable {
+    enum Layout: String {
+        /// A row of icons: Left steps back and Up/Down are swallowed.
+        case row
+        /// A list: Up/Down step through it and Shift steps back.
+        case column
+    }
+
+    /// Exactly one modifier.
+    let hold: KeyChord.Modifiers
+    let key: KeyChord
+    var layout = Layout.column
+
+    static let apps = HeldSwitcher(hold: .command, key: KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: []), layout: .row)
 }
 
 /// What a remote key does while a held switcher is open. `nil` means the key
@@ -438,16 +468,15 @@ enum SwitcherCommand: Equatable {
     /// Swallowed so a stray press cannot close the switcher by surprise.
     case ignore
 
-    /// ⌘-Tab is a row of icons, so Up/Down are swallowed there (Down would
-    /// open the app's windows). Claude's recent sessions are a column, so Up/Down
-    /// step through it too.
+    /// In a row (⌘-Tab) Up/Down are swallowed: Down would open the app's
+    /// windows. In a column (Claude's recent sessions) they step through it.
     init?(_ button: RemoteButton, in switcher: HeldSwitcher) {
-        switch (button, switcher) {
-        case (.home, _), (.right, _), (.down, .claudeSessions): self = .next
-        case (.left, _), (.up, .claudeSessions): self = .previous
+        switch (button, switcher.layout) {
+        case (.home, _), (.right, _), (.down, .column): self = .next
+        case (.left, _), (.up, .column): self = .previous
         case (.ok, _): self = .commit
         case (.back, _): self = .cancel
-        case (.up, .apps), (.down, .apps): self = .ignore
+        case (.up, .row), (.down, .row): self = .ignore
         default: return nil
         }
     }

@@ -87,13 +87,23 @@ final class ShortcutSession {
 
     static let systemPrompt = """
     你为 macOS 应用编写无障碍捷径配方。只通过调用 save_recipe 工具输出配方。
+    可用步骤（JSON 里的 type）：
+    - press：点击 match 指定的元素。
+    - keys：发送组合键，chord 写成 cmd+shift+i 这样。
+    - waitFor：等 match 出现，timeoutMs 最多 \(Recipe.maxWaitMs)。
+    - ifExists：match 存在时执行 then，否则执行 else。最多嵌套 \(Recipe.maxNesting) 层。
+    - repeat：重复 steps，max 是 1 到 \(Recipe.maxRepeat) 的常数；until 可选，写 {"exists": match} 或 {"notExists": match}，每轮后检查，满足就停。循环里不能再有 repeat。
+    - selectMenuItem：path 是菜单标题路径，如 ["文件", "新建窗口"]，最多 \(Recipe.maxMenuDepth) 级；可用于菜单栏或已经打开的菜单。
+    - focus / scrollTo：聚焦或滚动到 match。
+    - activateApp：bundleId 指定应用，只能是目标应用本身或已打开的应用。
+    - typeText：把固定文字 text 写进 into 指定的文本框，最多 \(Recipe.maxText) 字，不能换行。
     规则：
-    1. 只引用界面快照里存在的元素。需要先按快捷键或点击后才出现的元素，用 waitFor 等它出现，再 press。
+    1. 只引用界面快照里存在的元素。需要先操作才出现的元素，用 waitFor 等它出现。
     2. match 尽量具体：有 identifier 就用 identifier；否则用 role 加 titleContains 或 descriptionContains。
     3. titleContains 只取标题里稳定的部分，不含文件名、路径、数字这类会变的内容；同时给出中文和英文界面的写法，例如 ["Folder:", "文件夹："]。
-    4. 每个 press 和 waitFor 在界面里应只命中一个元素。
-    5. keys 的 chord 写成 cmd+shift+i 这样；不允许退出、关闭、删除类组合键。
-    6. 步骤越少越好，最多 8 步。name 用简短的中文描述这个操作。
+    4. 每个要操作的元素在界面里应只命中一个。
+    5. 不允许退出、关闭、删除类的组合键和菜单项。
+    6. 优先用简单的步骤，能不用分支和循环就不用。包括分支和循环里的在内最多 \(Recipe.maxSteps) 步，最坏情况最多 \(Recipe.maxActions) 个动作。name 用简短的中文描述这个操作。
     7. 收到预检或试运行结果后，按结果修改配方，再调用一次 save_recipe。
     """
 
@@ -109,14 +119,25 @@ final class ShortcutSession {
                 "descriptionContains": ["type": "array", "items": ["type": "string"]],
             ],
         ]
+        // Nested step lists are left open here; the app validates them on decode.
+        let nested: [String: Any] = ["type": "array", "items": ["type": "object"]]
         let step: [String: Any] = [
             "type": "object",
             "required": ["type"],
             "properties": [
-                "type": ["type": "string", "enum": ["press", "keys", "waitFor"]],
+                "type": ["type": "string", "enum": ["press", "keys", "waitFor", "ifExists", "repeat", "selectMenuItem", "focus", "scrollTo", "activateApp", "typeText"]],
                 "match": match,
                 "chord": ["type": "string"],
                 "timeoutMs": ["type": "integer", "maximum": Recipe.maxWaitMs],
+                "then": nested,
+                "else": nested,
+                "max": ["type": "integer", "minimum": 1, "maximum": Recipe.maxRepeat],
+                "until": ["type": "object", "properties": ["exists": match, "notExists": match]],
+                "steps": nested,
+                "path": ["type": "array", "items": ["type": "string"], "maxItems": Recipe.maxMenuDepth],
+                "bundleId": ["type": "string"],
+                "text": ["type": "string", "maxLength": Recipe.maxText],
+                "into": match,
             ],
         ]
         return [

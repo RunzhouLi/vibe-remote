@@ -1,0 +1,45 @@
+[
+  {
+    "id": "claude.modelMenu",
+    "app": "com.anthropic.claudefordesktop",
+    "name": "切换模型",
+    "steps": [{ "type": "keys", "chord": "cmd+shift+i" }]
+  },
+  {
+    "id": "claude.effortMenu",
+    "app": "com.anthropic.claudefordesktop",
+    "name": "推理强度",
+    "steps": [{ "type": "keys", "chord": "cmd+shift+e" }]
+  },
+  {
+    "id": "claude.sideChat",
+    "app": "com.anthropic.claudefordesktop",
+    "name": "By the way 侧聊",
+    "steps": [{ "type": "keys", "chord": "cmd+;" }]
+  },
+  {
+    "id": "claude.recentSessions",
+    "app": "com.anthropic.claudefordesktop",
+    "name": "最近会话",
+    "steps": [{ "type": "switcher", "hold": "ctrl", "key": "tab", "layout": "column" }]
+  },
+  {
+    "id": "claude.newSession",
+    "app": "com.anthropic.claudefordesktop",
+    "name": "新建会话",
+    "steps": [{ "type": "keys", "chord": "cmd+n" }]
+  },
+  {
+    "id": "claude.newSessionInFolder",
+    "app": "com.anthropic.claudefordesktop",
+    "name": "新建会话，再按选目录",
+    "steps": [
+      {
+        "type": "ifExists",
+        "match": { "role": "AXPopUpButton", "titleContains": ["folder:", "文件夹：", "文件夹:"] },
+        "then": [{ "type": "press", "match": { "role": "AXPopUpButton", "titleContains": ["folder:", "文件夹：", "文件夹:"] } }],
+        "else": [{ "type": "keys", "chord": "cmd+n" }]
+      }
+    ]
+  }
+]

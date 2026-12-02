@@ -489,14 +489,17 @@ final class HIDRemoteMonitor {
         for firing in firings {
             if firing.binding == .preset(.toggleMicrophone) {
                 onToggleMicrophone?()
-            } else if case let .preset(action) = firing.binding, let switcher = action.heldSwitcher {
+            } else if let switcher = firing.binding.heldSwitcher {
                 guard KeyboardInjector.isAccessibilityTrusted else {
                     failForLostAccessibility()
                     return false
                 }
-                KeyboardInjector.setModifierHeld(true, for: switcher)
-                drive(.next, in: switcher)
-                AppLogger.shared.write("HID SWITCHER open \(action.rawValue)")
+                // Steps before a recipe's switcher run first; the switcher opens once they finish.
+                if let recipe = firing.binding.recipe, recipe.steps.count > 1 {
+                    KeyboardInjector.run(recipe, shipped: firing.binding.isShipped) { [weak self] in self?.openSwitcher($0) }
+                } else {
+                    openSwitcher(switcher)
+                }
             } else if !KeyboardInjector.send(firing.binding) {
                 failForLostAccessibility()
                 return false
@@ -509,6 +512,12 @@ final class HIDRemoteMonitor {
             )
         }
         return true
+    }
+
+    private func openSwitcher(_ switcher: HeldSwitcher) {
+        KeyboardInjector.setModifierHeld(true, for: switcher)
+        drive(.next, in: switcher)
+        AppLogger.shared.write("HID SWITCHER open \(KeyNames.text(switcher.key))")
     }
 
     /// Moves or ends the open switcher, then restarts its idle commit.

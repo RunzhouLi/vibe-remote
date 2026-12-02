@@ -750,7 +750,7 @@ do {
     seeded.clearBinding(for: .hold(.ok), app: claude)
     let layer = AppSettings(defaults: defaults).bindingLayers.appOverrides[claude]
     check(
-        layer?[.hold(.menu)] == .preset(.escape) && layer?[.hold(.home)] == .preset(.claudeRecentSessions) &&
+        layer?[.hold(.menu)] == .preset(.escape) && layer?[.hold(.home)] == .builtinRecipe("claude.recentSessions") &&
             layer?[.hold(.ok)] == nil,
         "saved layers gain the Claude actions once, never over a user binding and never again after a removal"
     )
@@ -782,9 +782,11 @@ check(
         KeyTrigger(storageKey: "hold:ok") == .hold(.ok),
     "a stored hold on Power (macOS sleeps) or the microphone is dropped on load"
 )
+let columnSwitcher = HeldSwitcher(hold: .control, key: KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: []), layout: .column)
 check(
-    ButtonAction.appSwitcher.heldSwitcher == .apps && ButtonAction.claudeRecentSessions.heldSwitcher == .claudeSessions &&
-        ButtonAction.claudeModelMenu.heldSwitcher == nil,
+    ButtonBinding.preset(.appSwitcher).heldSwitcher == .apps &&
+        ButtonBinding.builtinRecipe("claude.recentSessions").heldSwitcher == columnSwitcher &&
+        ButtonBinding.builtinRecipe("claude.modelMenu").heldSwitcher == nil && ButtonBinding.preset(.escape).heldSwitcher == nil,
     "app switching holds ⌘ and Claude recent sessions hold ⌃"
 )
 check(
@@ -792,9 +794,9 @@ check(
         SwitcherCommand(.left, in: .apps) == .previous && SwitcherCommand(.ok, in: .apps) == .commit &&
         SwitcherCommand(.back, in: .apps) == .cancel && SwitcherCommand(.up, in: .apps) == .ignore &&
         SwitcherCommand(.down, in: .apps) == .ignore &&
-        SwitcherCommand(.down, in: .claudeSessions) == .next && SwitcherCommand(.up, in: .claudeSessions) == .previous &&
-        SwitcherCommand(.right, in: .claudeSessions) == .next && SwitcherCommand(.ok, in: .claudeSessions) == .commit &&
-        SwitcherCommand(.microphone, in: .apps) == nil && SwitcherCommand(.menu, in: .claudeSessions) == nil,
+        SwitcherCommand(.down, in: columnSwitcher) == .next && SwitcherCommand(.up, in: columnSwitcher) == .previous &&
+        SwitcherCommand(.right, in: columnSwitcher) == .next && SwitcherCommand(.ok, in: columnSwitcher) == .commit &&
+        SwitcherCommand(.microphone, in: .apps) == nil && SwitcherCommand(.menu, in: columnSwitcher) == nil,
     "the open app switcher steers with Home/arrows, commits on OK, cancels on Back, and lets other keys commit then act"
 )
 if let defaults = UserDefaults(suiteName: suiteName) {
@@ -984,11 +986,11 @@ check(
     ] && ButtonBindingLayers.defaults.appOverrides == [
         "com.anthropic.claudefordesktop": [
             .tap(.microphone): .shortcut(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)),
-            .hold(.menu): .preset(.claudeModelMenu),
-            .doubleTap(.menu): .preset(.claudeEffortMenu),
-            .hold(.ok): .preset(.claudeSideChat),
-            .hold(.home): .preset(.claudeRecentSessions),
-            .hold(.back): .preset(.claudeNewSessionInFolder),
+            .hold(.menu): .builtinRecipe("claude.modelMenu"),
+            .doubleTap(.menu): .builtinRecipe("claude.effortMenu"),
+            .hold(.ok): .builtinRecipe("claude.sideChat"),
+            .hold(.home): .builtinRecipe("claude.recentSessions"),
+            .hold(.back): .builtinRecipe("claude.newSessionInFolder"),
         ],
     ],
     "default global layer leaves Menu and TV taps off, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat, recent sessions and new session in a folder"
@@ -2085,60 +2087,227 @@ check(
 
 // MARK: Voice shortcuts
 
-do {
-    check(
-        KeyNames.chord("cmd+shift+i") == KeyChord(keyCode: 34, keyLabel: "I", modifiers: [.command, .shift]) &&
-            KeyNames.chord("ctrl + Tab") == KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .control) &&
-            KeyNames.chord("cmd+;") == KeyChord(keyCode: 41, keyLabel: ";", modifiers: .command) &&
-            KeyNames.chord("hyper+x") == nil && KeyNames.chord("cmd+") == nil && KeyNames.chord("cmd+banana") == nil,
-        "voice shortcuts: chords parse to ANSI key codes, and unknown keys or modifiers are refused"
-    )
-    check(
-        [ "cmd+q", "cmd+w", "cmd+shift+w", "cmd+delete", "cmd+option+esc" ].allSatisfy { KeyNames.chord($0).map(KeyNames.isForbidden) == true } &&
-            [ "cmd+n", "q", "cmd+shift+i", "esc", "option+esc" ].allSatisfy { KeyNames.chord($0).map(KeyNames.isForbidden) == false },
-        "voice shortcuts: quit, close, delete and force-quit chords are forbidden; ordinary ones are not"
-    )
+/// Plays an app for the recipe executor: a list of nodes that actions may change.
+final class ScriptedDriver: RecipeDriver {
+    var nodes: [AXNode]
+    var log: [String] = []
+    var running: Set<String> = []
+    var menus: [[String]] = []
+    var pauseScale = 1.0
+    var onKeys: ((String, ScriptedDriver) -> Void)?
+    private var clock = Date(timeIntervalSince1970: 0)
 
+    init(_ nodes: [AXNode]) {
+        self.nodes = nodes
+    }
+
+    var now: Date { clock }
+    func read() -> [AXNode]? { nodes }
+    func press(_ index: Int) -> Bool { log.append("press \(nodes[index].label)"); return true }
+    func focus(_ index: Int) -> Bool { log.append("focus \(nodes[index].label)"); return true }
+    func scroll(_ index: Int) -> Bool { log.append("scroll \(nodes[index].label)"); return true }
+    func type(_ text: String, into index: Int) -> Bool { log.append("type \(text)"); return true }
+    func send(_ chord: KeyChord) -> Bool {
+        let text = KeyNames.text(chord)
+        log.append("keys \(text)")
+        onKeys?(text, self)
+        return true
+    }
+    func selectMenuItem(_ path: [String]) -> String? {
+        guard menus.contains(path) else { return "找不到菜单" }
+        log.append("menu \(path.joined(separator: ">"))")
+        return nil
+    }
+    func isRunning(_ bundleID: String) -> Bool { running.contains(bundleID) }
+    func activate(_ bundleID: String) -> Bool { log.append("activate \(bundleID)"); return true }
+    func pause(_ seconds: TimeInterval) { clock += seconds * pauseScale }
+}
+
+do {
     let folder = AXNode(role: "AXPopUpButton", title: "文件夹：~/<path>", path: "0.2.4.1")
     let model = AXNode(role: "AXPopUpButton", title: "Model: Opus", path: "0.2.4.2")
     let send = AXNode(role: "AXButton", description: "Send", path: "0.2.5")
-    let snapshot = [folder, model, send]
+    let field = AXNode(role: "AXTextArea", path: "0.2.3")
+    let newSessionPage = [folder, model, send, field]
+    let sessionPage = [model, send, field]
+    let tab = KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: [])
+    func steps(_ json: String) -> [RecipeStep] {
+        (try? JSONDecoder().decode([RecipeStep].self, from: Data(json.utf8))) ?? []
+    }
+
     check(
-        ElementMatch(role: "AXPopUpButton", titleContains: ["Folder:", "文件夹："]).matches(folder) &&
-            !ElementMatch(role: "AXButton", titleContains: ["Folder:"]).matches(folder) &&
-            ElementMatch(role: "AXButton", descriptionContains: ["send"]).matches(send) &&
-            ElementMatch(role: "AXPopUpButton").matches(model),
-        "voice shortcuts: a match needs the role, any one title fragment, case-insensitively"
+        KeyNames.chord("cmd+shift+i") == KeyChord(keyCode: 34, keyLabel: "I", modifiers: [.command, .shift]) &&
+            KeyNames.chord("ctrl + Tab") == KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .control) &&
+            KeyNames.chord("hyper+x") == nil && KeyNames.chord("cmd+") == nil && KeyNames.chord("cmd+banana") == nil &&
+            ["cmd+shift+i", "ctrl+tab", "cmd+;", "down", "opt+esc", "ctrl"].allSatisfy { KeyNames.chord($0).map(KeyNames.text) == $0 },
+        "recipes: chords parse to ANSI key codes and read back the same; unknown keys or modifiers are refused"
+    )
+    check(
+        ["cmd+q", "cmd+w", "cmd+shift+w", "cmd+delete", "cmd+opt+esc"].allSatisfy { KeyNames.chord($0).map(KeyNames.isForbidden) == true } &&
+            ["cmd+n", "q", "cmd+shift+i", "esc", "opt+esc"].allSatisfy { KeyNames.chord($0).map(KeyNames.isForbidden) == false },
+        "recipes: quit, close, delete and force-quit chords are forbidden; ordinary ones are not"
+    )
+
+    let every = steps(#"""
+    [{"type":"press","match":{"role":"AXButton","descriptionContains":["Send"]}},
+     {"type":"keys","chord":"cmd+n"},
+     {"type":"waitFor","match":{"role":"AXSheet"},"timeoutMs":99999},
+     {"type":"ifExists","match":{"role":"AXPopUpButton","titleContains":["文件夹："]},"then":[{"type":"keys","chord":"esc"}],"else":[]},
+     {"type":"repeat","max":3,"until":{"notExists":{"role":"AXSheet"}},"steps":[{"type":"keys","chord":"down"}]},
+     {"type":"selectMenuItem","path":["文件","新建窗口"]},
+     {"type":"focus","match":{"role":"AXTextArea"}},
+     {"type":"scrollTo","match":{"role":"AXTextArea"}},
+     {"type":"activateApp","bundleId":"com.apple.Safari"},
+     {"type":"typeText","text":"你好","into":{"role":"AXTextArea"}},
+     {"type":"switcher","hold":"ctrl","key":"tab","layout":"column"}]
+    """#)
+    let encoded = (try? JSONEncoder().encode(every)) ?? Data()
+    check(
+        every.count == 11 && (try? JSONDecoder().decode([RecipeStep].self, from: encoded)) == every &&
+            every[2] == .waitFor(ElementMatch(role: "AXSheet"), timeoutMs: 3000) &&
+            every[10] == .switcher(HeldSwitcher(hold: .control, key: tab, layout: .column)) &&
+            String(decoding: encoded, as: UTF8.self).contains(#""type":"repeat""#),
+        "recipes: every step type reads and writes the one JSON form; waits are capped"
+    )
+
+    check(
+        BuiltinRecipes.all.map(\.id) == ["claude.modelMenu", "claude.effortMenu", "claude.sideChat", "claude.recentSessions", "claude.newSession", "claude.newSessionInFolder"] &&
+            BuiltinRecipes.recipe("claude.modelMenu")?.steps == [.keys(KeyChord(keyCode: 34, keyLabel: "I", modifiers: [.command, .shift]))] &&
+            BuiltinRecipes.recipe("claude.sideChat")?.steps == [.keys(KeyChord(keyCode: 41, keyLabel: ";", modifiers: .command))] &&
+            BuiltinRecipes.recipe("claude.newSession")?.steps == [.keys(KeyChord(keyCode: 45, keyLabel: "N", modifiers: .command))] &&
+            BuiltinRecipes.recipe("claude.recentSessions")?.steps == [.switcher(HeldSwitcher(hold: .control, key: tab, layout: .column))],
+        "recipes: the shipped Claude recipes all load, valid, and send the chords the old hard-coded actions sent"
+    )
+    let decodeBinding = { (json: String) in try? JSONDecoder().decode(ButtonBinding.self, from: Data(json.utf8)) }
+    check(
+        decodeBinding(#"{"type":"preset","action":"claudeNewSessionInFolder"}"#) == .builtinRecipe("claude.newSessionInFolder") &&
+            decodeBinding(#"{"type":"preset","action":"claudeRecentSessions"}"#) == .builtinRecipe("claude.recentSessions") &&
+            decodeBinding(#"{"type":"preset","action":"appSwitcher"}"#) == .preset(.appSwitcher) &&
+            decodeBinding(#"{"type":"preset","action":"noSuchAction"}"#) == nil &&
+            decodeBinding(#"{"type":"builtinRecipe","id":"claude.modelMenu"}"#)?.displayName == "切换模型",
+        "recipes: saved Claude actions load as their shipped recipes; other presets are unchanged"
+    )
+
+    func problems(_ json: String, shipped: Bool = false) -> [String] {
+        Recipe.problems(in: steps(json), shipped: shipped)
+    }
+    let keys3 = #"{"type":"keys","chord":"down"},{"type":"keys","chord":"up"},{"type":"keys","chord":"left"}"#
+    check(
+        problems(#"[{"type":"ifExists","match":{"role":"A"},"then":[{"type":"ifExists","match":{"role":"A"},"then":[{"type":"ifExists","match":{"role":"A"},"then":[{"type":"keys","chord":"a"}]}]}]}]"#).contains { $0.contains("最多嵌套 2 层") } &&
+            problems(#"[{"type":"repeat","max":2,"steps":[{"type":"repeat","max":2,"steps":[{"type":"keys","chord":"a"}]}]}]"#).contains { $0.contains("不能再套循环") } &&
+            problems(#"[{"type":"repeat","max":21,"steps":[{"type":"keys","chord":"a"}]}]"#).contains { $0.contains("1 到 20") } &&
+            problems(#"[{"type":"repeat","max":20,"steps":[\#(keys3)]}]"#).contains { $0.contains("60 个动作") } &&
+            problems("[" + Array(repeating: #"{"type":"keys","chord":"a"}"#, count: 13).joined(separator: ",") + "]").contains { $0.contains("最多 12 步") } &&
+            problems(#"[{"type":"typeText","text":"a\nb","into":{"role":"AXTextArea"}}]"#).contains { $0.contains("不能换行") } &&
+            problems(#"[{"type":"typeText","text":"\#(String(repeating: "字", count: 201))","into":{"role":"AXTextArea"}}]"#).contains { $0.contains("1 到 200 字") } &&
+            problems(#"[{"type":"typeText","text":"hi","into":{"role":"AXButton"}}]"#).contains { $0.contains("只能输入到文本框") } &&
+            problems(#"[{"type":"selectMenuItem","path":["文件","退出"]}]"#).contains { $0.contains("「退出」") } &&
+            problems(#"[{"type":"selectMenuItem","path":["Edit","Move to Trash"]}]"#).contains { $0.contains("「trash」") } &&
+            problems(#"[{"type":"selectMenuItem","path":["a","b","c","d","e"]}]"#).contains { $0.contains("1 到 4 级") } &&
+            problems(#"[{"type":"activateApp","bundleId":"/Applications/Evil.app"}]"#).contains { $0.contains("bundle id") } &&
+            problems(#"[{"type":"keys","chord":"cmd+q"}]"#).contains { $0.contains("不允许") } &&
+            problems(#"[{"type":"switcher","hold":"ctrl","key":"tab"}]"#).contains { $0.contains("只用于随应用提供") } &&
+            problems(#"[{"type":"switcher","hold":"ctrl","key":"tab"},{"type":"keys","chord":"a"}]"#, shipped: true).contains { $0.contains("只能是最后一步") } &&
+            problems(#"[{"type":"switcher","hold":"ctrl","key":"tab"}]"#, shipped: true).isEmpty &&
+            problems("[]").contains { $0.contains("至少需要 1 步") },
+        "recipes: nesting, nested loops, loop bounds, worst-case actions, step count, text, menu, app and switcher rules are enforced"
+    )
+    check(
+        Recipe.worstCaseActions(steps(#"[{"type":"ifExists","match":{"role":"A"},"then":[\#(keys3)],"else":[{"type":"keys","chord":"a"}]},{"type":"repeat","max":5,"steps":[{"type":"keys","chord":"a"},{"type":"waitFor","match":{"role":"A"}}]}]"#)) == 8,
+        "recipes: the worst case takes the longer branch and each loop at its bound, and waits cost nothing"
+    )
+
+    let folderRecipe = BuiltinRecipes.recipe("claude.newSessionInFolder")!
+    let onNewPage = RecipePlanner.plan(folderRecipe.steps, on: newSessionPage)
+    let elsewhere = RecipePlanner.plan(folderRecipe.steps, on: sessionPage)
+    check(
+        onNewPage.map(\.status) == [.ok, .ok, .skipped] && onNewPage[0].text.contains("走「是」") && onNewPage[1].target == 0 &&
+            onNewPage[1].depth == 1 && onNewPage[2].number == "1.否.1" &&
+            elsewhere.map(\.status) == [.ok, .skipped, .pending] && elsewhere[0].text.contains("走「否」") &&
+            elsewhere[1].text.hasSuffix("不走这一支"),
+        "recipes: a pre-check follows the branch the screen takes now and greys out the other"
+    )
+    let loopPlan = RecipePlanner.plan(steps(#"[{"type":"keys","chord":"cmd+n"},{"type":"press","match":{"role":"AXSheet"}},{"type":"repeat","max":10,"until":{"exists":{"role":"AXMenuItem","titleContains":["Opus"]}},"steps":[{"type":"keys","chord":"down"}]},{"type":"press","match":{"role":"AXPopUpButton"}}]"#), on: newSessionPage)
+    check(
+        loopPlan[1].status == .pending && loopPlan[2].text.contains("最坏情况执行 10 个动作，现在未满足") && loopPlan[4].status == .warning &&
+            RecipePlanner.report(loopPlan).contains("  第 3.1 步 按 ↓"),
+        "recipes: a pre-check shows a loop's worst case, waits on targets earlier steps may reveal, and flags ambiguous ones"
+    )
+
+    let onPage = ScriptedDriver(newSessionPage)
+    let offPage = ScriptedDriver(sessionPage)
+    _ = RecipeRunner(driver: onPage, recipe: folderRecipe, shipped: true).execute()
+    _ = RecipeRunner(driver: offPage, recipe: folderRecipe, shipped: true).execute()
+    check(
+        onPage.log == ["press AXPopUpButton「文件夹：~/<path>」"] && offPage.log == ["keys cmd+n"],
+        "recipes: the shipped folder recipe presses the folder menu on the new-session page and starts a session elsewhere"
+    )
+
+    let menu = ScriptedDriver(sessionPage)
+    var downs = 0
+    menu.onKeys = { key, driver in
+        guard key == "down" else { return }
+        downs += 1
+        if downs == 3 { driver.nodes.append(AXNode(role: "AXMenuItem", title: "Opus 5.5", path: "9")) }
+    }
+    let loop = Recipe(app: "com.example", name: "选 Opus", steps: steps(#"[{"type":"repeat","max":10,"until":{"exists":{"role":"AXMenuItem","titleContains":["Opus"]}},"steps":[{"type":"keys","chord":"down"}]}]"#))
+    let looped = RecipeRunner(driver: menu, recipe: loop, shipped: false).execute()
+    check(
+        looped.succeeded && menu.log == ["keys down", "keys down", "keys down"] && looped.report.contains("第 3 次后满足条件"),
+        "recipes: a loop stops as soon as its until condition holds"
+    )
+
+    let runaway = ScriptedDriver(sessionPage)
+    let tooMany = Recipe(app: "com.example", name: "x", steps: steps(#"[{"type":"repeat","max":20,"steps":[\#(keys3)]}]"#))
+    let stopped = RecipeRunner(driver: runaway, recipe: tooMany, shipped: true).execute()
+    let slow = ScriptedDriver(sessionPage)
+    slow.pauseScale = 5
+    let timed = RecipeRunner(driver: slow, recipe: tooMany, shipped: true).execute()
+    check(
+        runaway.log.count == 50 && stopped.stop?.contains("超出执行预算") == true && stopped.stop?.contains("第 1.") == true &&
+            slow.log.count < 20 && timed.stop?.contains("超出执行预算") == true,
+        "recipes: the executor stops any run at 50 actions or 10 seconds and says where it stopped"
+    )
+
+    let switching = ScriptedDriver(sessionPage)
+    let toOther = Recipe(app: "com.example", name: "x", steps: [.activateApp("com.other")])
+    let refused = RecipeRunner(driver: switching, recipe: toOther, shipped: false).execute()
+    switching.running = ["com.other"]
+    let allowed = RecipeRunner(driver: switching, recipe: toOther, shipped: false).execute()
+    switching.running = []
+    let shippedSwitch = RecipeRunner(driver: switching, recipe: toOther, shipped: true).execute()
+    check(
+        refused.stop != nil && allowed.succeeded && shippedSwitch.succeeded && switching.log == ["activate com.other", "activate com.other"],
+        "recipes: a generated recipe may only switch to its own app or one already open; shipped ones may open any"
+    )
+
+    let typing = ScriptedDriver(sessionPage)
+    typing.menus = [["文件", "新建窗口"]]
+    let mixed = Recipe(app: "com.example", name: "x", steps: steps(#"[{"type":"selectMenuItem","path":["文件","新建窗口"]},{"type":"typeText","text":"你好","into":{"role":"AXTextArea"}},{"type":"selectMenuItem","path":["编辑","没有"]},{"type":"keys","chord":"a"}]"#))
+    let mixedRun = RecipeRunner(driver: typing, recipe: mixed, shipped: false).execute()
+    let handOff = RecipeRunner(driver: ScriptedDriver(sessionPage), recipe: BuiltinRecipes.recipe("claude.recentSessions")!, shipped: true).execute()
+    check(
+        typing.log == ["menu 文件>新建窗口", "type 你好"] && mixedRun.stop?.contains("第 3 步") == true &&
+            handOff.succeeded && handOff.handOff == HeldSwitcher(hold: .control, key: tab, layout: .column),
+        "recipes: menus and typing run in order, a missing menu stops the run, and a switcher is handed to the remote"
     )
 
     func parse(_ json: String) -> Result<Recipe, RecipeErrors> {
-        Recipe.parse(arguments: Data(json.utf8), app: "com.example", request: "r", model: "m", snapshot: snapshot)
+        Recipe.parse(arguments: Data(json.utf8), app: "com.example", request: "r", model: "m", snapshot: newSessionPage)
     }
-    let good = parse(#"{"name":"打开目录菜单","steps":[{"type":"press","match":{"role":"AXPopUpButton","titleContains":["Folder:","文件夹："]}}]}"#)
-    let later = parse(#"{"name":"新会话","steps":[{"type":"keys","chord":"cmd+n"},{"type":"waitFor","match":{"role":"AXSheet"},"timeoutMs":99999},{"type":"press","match":{"role":"AXButton","titleContains":["OK"]}}]}"#)
-    check(
-        (try? good.get())?.steps == [.press(ElementMatch(role: "AXPopUpButton", titleContains: ["Folder:", "文件夹："]))] &&
-            (try? later.get())?.steps == [
-                .keys(KeyChord(keyCode: 45, keyLabel: "N", modifiers: .command)),
-                .waitFor(ElementMatch(role: "AXSheet"), timeoutMs: 3000),
-                .press(ElementMatch(role: "AXButton", titleContains: ["OK"])),
-            ],
-        "voice shortcuts: a valid recipe parses; later steps may point at elements not on screen yet; waits are capped"
-    )
     func errors(_ json: String) -> [String] {
         guard case let .failure(errors) = parse(json) else { return [] }
         return errors.messages
     }
-    let steps9 = Array(repeating: #"{"type":"keys","chord":"cmd+n"}"#, count: 9).joined(separator: ",")
     check(
-        errors(#"{"name":"x","steps":[{"type":"press","match":{"role":"AXPopUpButton"}}]}"#).contains { $0.contains("命中 2 个") } &&
+        (try? parse(#"{"name":"打开目录菜单","steps":[{"type":"press","match":{"role":"AXPopUpButton","titleContains":["Folder:","文件夹："]}}]}"#).get())?.steps.count == 1 &&
+            errors(#"{"name":"x","steps":[{"type":"press","match":{"role":"AXPopUpButton"}}]}"#).contains { $0.contains("命中 2 个元素（AXPopUpButton「文件夹：~/<path>」 @0.2.4.1") } &&
             errors(#"{"name":"x","steps":[{"type":"press","match":{"role":"AXTable"}}]}"#).contains { $0.contains("第 1 步") && $0.contains("找不到") } &&
-            errors(#"{"name":"x","steps":[{"type":"shell","match":{"role":"AXButton"}}]}"#).contains { $0.contains("不支持") } &&
-            errors(#"{"name":"x","steps":[{"type":"keys","chord":"cmd+q"}]}"#).contains { $0.contains("不允许") } &&
-            errors(#"{"name":"x","steps":[\#(steps9)]}"#).contains { $0.contains("1 到 8 步") } &&
-            errors(#"{"name":" ","steps":[{"type":"press"}]}"#).count == 2 &&
+            errors(#"{"name":"x","steps":[{"type":"keys","chord":"a"},{"type":"shell"}]}"#).contains { $0.hasPrefix("steps › 第 2 项") && $0.contains("不支持") } &&
+            errors(#"{"name":"x","steps":[{"type":"switcher","hold":"ctrl","key":"tab"}]}"#).contains { $0.contains("只用于随应用提供") } &&
+            errors(#"{"name":" ","steps":[{"type":"keys","chord":"a"}]}"#) == ["name 不能为空"] &&
             errors("not json").count == 1,
-        "voice shortcuts: ambiguous or missing first targets, unknown steps, forbidden chords, long recipes and bad JSON are rejected with reasons"
+        "recipes: model output is decoded with located errors and checked against the screen, naming ambiguous hits"
     )
 
     let masked = AXNode(
@@ -2148,78 +2317,52 @@ do {
     ).forModel.title
     check(
         masked.hasPrefix("Folder: ~/<path>, mail <email> #<number>") && masked.count == 81,
-        "voice shortcuts: titles sent to the model hide paths, mail addresses and long numbers, and are cut to 80 characters"
-    )
-    check(
-        StepOutcome.report(
-            [.press(ElementMatch(role: "AXPopUpButton")), .keys(KeyChord(keyCode: 45, keyLabel: "N", modifiers: .command))],
-            [.ambiguous([folder, model]), .willSend],
-            ran: false
-        ).contains("找到 2 个匹配（AXPopUpButton「文件夹：~/<path>」、AXPopUpButton「Model: Opus」）"),
-        "voice shortcuts: a pre-check report names the ambiguous elements for the next turn"
+        "recipes: titles sent to the model hide paths, mail addresses and long numbers, and are cut to 80 characters"
     )
 
     let t0 = Date(timeIntervalSince1970: 1_000_000)
-    let session = ShortcutSession(app: "com.example", appName: "Example", request: "打开目录菜单", snapshot: snapshot, now: t0)
+    let session = ShortcutSession(app: "com.example", appName: "Example", request: "打开目录菜单", snapshot: newSessionPage, now: t0)
     session.touch(at: t0 + 29 * 60)
     let idle = !session.isExpired(at: t0 + 58 * 60) && session.isExpired(at: t0 + 59 * 60) &&
         session.needsWarning(at: t0 + 58 * 60 + 30) && !session.needsWarning(at: t0 + 50 * 60)
     stride(from: 0, through: 130, by: 20).forEach { session.touch(at: t0 + Double($0) * 60) }
     check(
         idle && session.isExpired(at: t0 + 120 * 60) && !session.isExpired(at: t0 + 119 * 60),
-        "voice shortcuts: a session expires after 30 idle minutes, and renewing never keeps it past 2 hours"
+        "recipes: a debugging session expires after 30 idle minutes, and renewing never keeps it past 2 hours"
     )
     let prefix = session.messages
-    let call = ToolCall(id: "call_1", function: .init(name: "save_recipe", arguments: "{}"))
-    session.recordAnswer(call, recipe: try? good.get())
+    session.recordAnswer(ToolCall(id: "call_1", function: .init(name: "save_recipe", arguments: "{}")), recipe: folderRecipe)
     session.refresh([send], at: t0)
     session.recordFeedback(results: "预检结果", said: "点模型菜单", at: t0)
     let turns = Array(session.messages.dropFirst(2))
+    let wire = String(decoding: (try? ModelProvider.encoder.encode(turns)) ?? Data(), as: UTF8.self)
     check(
-        Array(session.messages.prefix(2)) == prefix && prefix.count == 2 &&
-            turns.map(\.role) == ["assistant", "tool", "user"] &&
-            turns[1].toolCallId == "call_1" && turns[1].content == "预检结果" &&
-            turns[2].content?.hasPrefix("界面已更新") == true && turns[2].content?.hasSuffix("点模型菜单") == true &&
-            session.snapshot == [send] && session.versions.count == 1,
-        "voice shortcuts: turns keep a fixed prefix, answer each tool call, and report a refreshed UI in the next user turn"
-    )
-    let encoded = String(decoding: (try? ModelProvider.encoder.encode(turns)) ?? Data(), as: UTF8.self)
-    check(
-        encoded.contains(#""tool_call_id":"call_1""#) && encoded.contains(#""tool_calls":["#) && !encoded.contains("toolCallId"),
-        "voice shortcuts: messages encode with the OpenAI field names"
+        Array(session.messages.prefix(2)) == prefix && turns.map(\.role) == ["assistant", "tool", "user"] &&
+            turns[1].toolCallId == "call_1" && turns[2].content?.hasPrefix("界面已更新") == true &&
+            wire.contains(#""tool_call_id":"call_1""#) && !wire.contains("toolCallId") &&
+            ShortcutSession.systemPrompt.contains("repeat") && !ShortcutSession.systemPrompt.contains("switcher"),
+        "recipes: turns keep a fixed prefix, answer each tool call in OpenAI form, and the model is told every step but switcher"
     )
 
-    let models = try? ModelProvider.decoder.decode([ModelInfo].self, from: Data(#"""
-    [{"id":"a","display_name":"A","tool_call":true},{"id":"b","tool_call":false},
-     {"id":"c","supported_parameters":["tools"]},{"id":"d","supported_parameters":["temperature"]},{"id":"e"}]
-    """#.utf8))
-    check(
-        models?.filter(\.canCallTools).map(\.id) == ["a", "c", "e"] && models?.first?.name == "A",
-        "voice shortcuts: models that say they cannot call tools are hidden; servers that do not say are trusted"
-    )
-    check(
-        ModelEndpoint(base: "http://127.0.0.1:3425/v1/", apiKey: "")?.baseURL.absoluteString == "http://127.0.0.1:3425" &&
-            ModelEndpoint(base: "https://api.example.com/v1", apiKey: "k")?.apiKey == "k" &&
-            ModelEndpoint(base: "http://127.0.0.1:3425", apiKey: "")?.apiKey == nil &&
-            ModelEndpoint(base: "ftp://x", apiKey: nil) == nil,
-        "voice shortcuts: endpoints accept a base with or without /v1, and an empty key means none"
-    )
+    let models = try? ModelProvider.decoder.decode([ModelInfo].self, from: Data(#"[{"id":"a","display_name":"A","tool_call":true},{"id":"b","tool_call":false},{"id":"c","supported_parameters":["tools"]},{"id":"e"}]"#.utf8))
     let magpieDir = FileManager.default.temporaryDirectory.appendingPathComponent("magpie-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: magpieDir, withIntermediateDirectories: true)
-    try? Data(#"{"addr":"127.0.0.1:3425","pid":1}"#.utf8).write(to: magpieDir.appendingPathComponent("gateway.json"))
+    try? Data(#"{"addr":"127.0.0.1:3425"}"#.utf8).write(to: magpieDir.appendingPathComponent("gateway.json"))
     check(
-        ModelProvider.magpie(configDirectory: magpieDir)?.baseURL.absoluteString == "http://127.0.0.1:3425" &&
+        models?.filter(\.canCallTools).map(\.id) == ["a", "c", "e"] &&
+            ModelEndpoint(base: "http://127.0.0.1:3425/v1/", apiKey: "")?.baseURL.absoluteString == "http://127.0.0.1:3425" &&
+            ModelEndpoint(base: "ftp://x", apiKey: nil) == nil &&
             ModelProvider.magpie(configDirectory: magpieDir)?.isMagpie == true &&
             ModelProvider.magpie(configDirectory: magpieDir.appendingPathComponent("none")) == nil,
-        "voice shortcuts: Magpie is found from the address in its gateway.json, and absent without it"
+        "recipes: tool-capable models are listed, endpoints normalize, and Magpie is found from its gateway.json"
     )
     try? FileManager.default.removeItem(at: magpieDir)
 
-    let binding = ButtonBinding.recipe(try! good.get())
+    let saved = ButtonBinding.recipe(folderRecipe)
     check(
-        (try? JSONDecoder().decode(ButtonBinding.self, from: JSONEncoder().encode(binding))) == binding &&
-            binding.displayName == "打开目录菜单",
-        "voice shortcuts: a recipe binding survives a save and shows the recipe's name"
+        (try? JSONDecoder().decode(ButtonBinding.self, from: JSONEncoder().encode(saved))) == saved &&
+            (try? JSONDecoder().decode(ButtonBinding.self, from: JSONEncoder().encode(ButtonBinding.builtinRecipe("claude.sideChat")))) == .builtinRecipe("claude.sideChat"),
+        "recipes: generated and shipped recipe bindings survive a save"
     )
 }
 

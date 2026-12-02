@@ -8,7 +8,8 @@ import SwiftUI
 final class ShortcutComposer: ObservableObject {
     enum Entry {
         case said(String)
-        case recipe(Recipe, report: String, outcomes: [StepOutcome], ran: Bool)
+        case plan(Recipe, [PlanLine])
+        case run(Recipe, RecipeRun)
         case note(String)
     }
 
@@ -39,7 +40,7 @@ final class ShortcutComposer: ObservableObject {
         self.appName = appName
         self.gesture = gesture
         self.settings = settings
-        draft = editing?.request ?? ""
+        draft = editing.map { $0.request.isEmpty ? $0.name : $0.request } ?? ""
         customBase = settings.shortcutEndpoint
         customKey = ShortcutKeychain.read(account: settings.shortcutEndpoint) ?? ""
     }
@@ -125,14 +126,14 @@ final class ShortcutComposer: ObservableObject {
         guard let recipe = latest, busy.isEmpty else { return }
         busy = "正在 \(appName) 里试运行…"
         NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.activate(options: [])
-        let outcomes = await Self.offMain { () -> [StepOutcome] in
+        let run = await Self.offMain { () -> RecipeRun in
             Thread.sleep(forTimeInterval: 0.4)
-            return AXTree.run(recipe)
+            return AXTree.run(recipe, shipped: false)
         }
         busy = ""
-        trialPassed = outcomes.count == recipe.steps.count && outcomes.allSatisfy(\.isOK)
-        latestReport = StepOutcome.report(recipe.steps, outcomes, ran: true)
-        entries.append(.recipe(recipe, report: latestReport, outcomes: outcomes, ran: true))
+        trialPassed = run.succeeded
+        latestReport = run.report
+        entries.append(.run(recipe, run))
         session?.touch(at: Date())
     }
 
@@ -221,8 +222,8 @@ final class ShortcutComposer: ObservableObject {
         ElementHighlight.show(check.frames)
         latest = recipe
         trialPassed = false
-        latestReport = StepOutcome.report(recipe.steps, check.outcomes, ran: false)
-        entries.append(.recipe(recipe, report: latestReport, outcomes: check.outcomes, ran: false))
+        latestReport = RecipePlanner.report(check.lines)
+        entries.append(.plan(recipe, check.lines))
     }
 
     /// Accessibility calls block while the other app answers, so they stay off the main thread.
@@ -326,29 +327,34 @@ struct ShortcutComposerView: View {
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.accent))
             }
-        case let .recipe(recipe, _, outcomes, ran):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(recipe.name) · \(ran ? "试运行" : "预检")")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundColor(Palette.ink)
-                ForEach(Array(recipe.steps.enumerated()), id: \.offset) { index, step in
-                    let outcome = index < outcomes.count ? outcomes[index] : nil
+        case let .plan(recipe, lines):
+            card(recipe.name + " · 预检（未执行）") {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: Self.symbol(outcome))
-                            .foregroundColor(outcome?.isOK == false ? Palette.broken : outcome == nil ? Palette.muted : Palette.ok)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(index + 1). \(step.summary)")
-                                .font(.system(size: 13))
-                                .foregroundColor(Palette.ink)
-                            Text(Self.detail(outcome, ran: ran))
-                                .font(.system(size: 12))
-                                .foregroundColor(Palette.muted)
-                        }
+                        Image(systemName: Self.symbol(line.status))
+                            .foregroundColor(Self.color(line.status))
+                        Text(line.text)
+                            .font(.system(size: 13))
+                            .foregroundColor(line.status == .skipped ? Palette.muted : Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.leading, CGFloat(line.depth) * 18)
                 }
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
+        case let .run(recipe, run):
+            card(recipe.name + " · 试运行" + (run.succeeded ? "成功" : "未完成")) {
+                ForEach(Array(run.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 13))
+                        .foregroundColor(Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let stop = run.stop {
+                    Text(stop)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Palette.broken)
+                }
+            }
         case let .note(text):
             Text(text)
                 .font(.system(size: 13))
@@ -420,26 +426,34 @@ struct ShortcutComposerView: View {
         }
     }
 
-    private static func symbol(_ outcome: StepOutcome?) -> String {
-        switch outcome {
-        case .found, .sent: return "checkmark.circle.fill"
-        case .willSend, .notYet: return "clock"
-        case .ambiguous: return "exclamationmark.triangle.fill"
-        case .missing, .failed: return "xmark.circle.fill"
-        case nil: return "circle"
+    private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundColor(Palette.ink)
+            content()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
+    }
+
+    private static func symbol(_ status: PlanLine.Status) -> String {
+        switch status {
+        case .ok: return "checkmark.circle.fill"
+        case .pending: return "clock"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .failed: return "xmark.circle.fill"
+        case .skipped: return "minus.circle"
         }
     }
 
-    private static func detail(_ outcome: StepOutcome?, ran: Bool) -> String {
-        switch outcome {
-        case let .found(node): return (ran ? "已作用于 " : "将作用于 ") + node.label
-        case let .ambiguous(nodes): return "命中 \(nodes.count) 个，需要更具体"
-        case .notYet: return "现在界面里没有，前面的步骤执行后可能出现"
-        case .missing: return "找不到"
-        case .willSend: return "执行时发送"
-        case .sent: return "已发送"
-        case let .failed(reason): return reason
-        case nil: return "未执行"
+    private static func color(_ status: PlanLine.Status) -> Color {
+        switch status {
+        case .ok: return Palette.ok
+        case .warning: return Palette.attention
+        case .failed: return Palette.broken
+        case .pending, .skipped: return Palette.muted
         }
     }
 }
