@@ -16,6 +16,46 @@
 
 Vibe Remote 是一个 macOS 菜单栏应用。它通过蓝牙连接小米遥控器，把遥控器的麦克风变成 Mac 上的一路麦克风，把每个按键变成你想要的快捷键，并且会根据前台应用切换按键含义。默认配置是为 Claude Code（终端 CLI 和 Claude 桌面版的 Code 标签）调好的。
 
+<p align="center">
+  <img src="docs/images/home.png" width="49%" alt="主页：连接状态、遥控器电量、麦克风切换">
+  <img src="docs/images/keys-claude.png" width="49%" alt="按键页：Claude 图层里菜单键的单击、长按、双击">
+</p>
+
+## 为什么做它
+
+用 Claude Code 写代码，大部分时间不在打字：你描述要做什么，看它改了什么，然后同意、打断或者换个方向。真正要用到的输入只有两类，一是说话，二是十来个按键：方向键选菜单、`Return` 确认、`Esc` 打断、`⇧Tab` 切换权限模式。
+
+一只电视遥控器正好就是这些：一个麦克风键，一组方向键和确认键，几个功能键，一只手就能握住，一节电池用几个月。有了它，你可以靠在椅子上、站起来走两步，或者把 Mac 接到大屏幕上，在离桌子几米远的地方继续和 Claude 一起工作，不用每次都回到键盘前面。
+
+Vibe Remote 做的就是把这只遥控器完整接进 Mac：麦克风真的能当麦克风用，每个键按你在哪个应用里有不同的含义。
+
+## 和现有方案有什么不同
+
+现在已经有很多「对 Claude Code 说话」或者「用硬件控制 Claude Code」的工具。它们各自解决了一部分问题，但没有一个能让你离开桌子：
+
+| 方案 | 代表 | 离开桌子 | 麦克风在手里 | 用实体键操作 Claude |
+| --- | --- | :---: | :---: | :---: |
+| 语音听写 | [Claude Code `/voice`](https://code.claude.com/docs/en/voice-dictation)、Wispr Flow、Superwhisper、VoiceInk | ✗ | ✗ | ✗ |
+| 桌面控制器 | Stream Deck 插件（[claude-deck](https://github.com/carlpayne/claude-deck)、[agentsd](https://github.com/paultyng/agentsd)）、脚踏板 | ✗ | ✗ | ✓ |
+| 手机远程 | [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) | ✓ | 手机 | ✗（触屏） |
+| Apple 遥控器工具 | Remote Buddy、SiriMote、BetterTouchTool | ✓ | ✗ | 需自己配置 |
+| 键位改写 | Karabiner-Elements | ✓ | ✗ | 需自己配置 |
+| **Vibe Remote** | 小米蓝牙语音遥控器 | ✓ | ✓ | ✓ 开箱即用 |
+
+具体来说：
+
+- **语音听写工具**负责把声音转成文字，做得很好，但都要按键盘上的快捷键开始说话，用的也是电脑自己的麦克风。Vibe Remote 不做转写，它把遥控器变成一路系统麦克风，然后交给这些工具：Claude 自带的语音输入、macOS 听写、Wispr Flow 或 Superwhisper 都可以接着用。
+- **Stream Deck 和脚踏板**能给 Claude Code 加实体按键，但它们是桌面设备，用的时候人还得坐在桌前，也不带麦克风。
+- **手机上的 Remote Control** 适合人不在电脑旁边的时候。人就在屏幕前时，低头看手机、在触屏上点选，比按一下实体键慢。
+- **Apple Siri Remote 一类的工具**能把遥控器按键映射到 Mac，但 Siri Remote 的麦克风在 Mac 上用不了。Karabiner 能改写按键，但同样拿不到遥控器的声音。
+
+在我们调研的范围内，Vibe Remote 有几件事是别的工具没有做的：
+
+1. **遥控器麦克风变成 Mac 麦克风。** 小米遥控器的语音走的是 Android TV 的 ATVV 协议，跑在蓝牙低功耗上，不是标准的蓝牙麦克风。Vibe Remote 实现了这个协议，把声音解码后送进系统默认输入。
+2. **为 Claude Code 预设、按应用分层的按键。** 终端里的单击键对应 Claude Code CLI 的常用操作；Claude 桌面版在前台时，长按、双击再叠加切换模型、推理强度、侧聊、最近会话、新建会话等动作。装好就能用，不用自己从零配置。
+3. **专门处理遥控器的限制。** 固件每段语音最长 60 秒，到点后屏幕提示，再按一下就能接着说；长按 TV 键可以在遥控器和电脑麦克风之间切换系统输入；菜单里显示遥控器电量。
+4. **便宜、开源、不联网。** 用的是常见的电视遥控器，不需要专门买控制器。代码以 GPL-3.0 开源，应用本身不联网，语音不落盘。
+
 ## 能做什么
 
 - **按住说话**：按住遥控器语音键说话，松开结束。声音进入系统默认输入，Claude 的语音输入、macOS 听写和第三方输入法都能直接用。
