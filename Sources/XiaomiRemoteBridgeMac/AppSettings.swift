@@ -68,7 +68,7 @@ final class AppSettings: ObservableObject {
         static let voiceTestPassed = "voiceTestPassed"
         static let voiceContinuationGrace = "voiceContinuationGrace"
         // Bumped when the Claude layer gains defaults; v2 moved side chat off Power.
-        static let claudeActionsSeeded = "claudeActionsSeeded2"
+        static let claudeActionsSeeded = "claudeActionsSeeded3"
     }
 
     private let defaults: UserDefaults

@@ -966,9 +966,10 @@ check(
             .doubleTap(.menu): .preset(.claudeEffortMenu),
             .hold(.ok): .preset(.claudeSideChat),
             .hold(.home): .preset(.claudeRecentSessions),
+            .hold(.back): .preset(.claudeNewSessionInFolder),
         ],
     ],
-    "default global layer, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat and recent sessions"
+    "default global layer, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat, recent sessions and new session in a folder"
 )
 let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
 let defaultLayers = ButtonBindingLayers.defaults

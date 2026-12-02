@@ -80,6 +80,11 @@ enum KeyboardInjector {
             postKey(code: 14, flags: [.maskCommand, .maskShift])
         case .claudeSideChat:
             postKey(code: 41, flags: .maskCommand)
+        case .claudeNewSession:
+            postKey(code: 45, flags: .maskCommand)
+        case .claudeNewSessionInFolder:
+            postKey(code: 45, flags: .maskCommand)
+            DispatchQueue.main.async { ClaudeFolderPicker.open() }
         case .mouseRightClick:
             return postRightClick()
         case .volumeUp:

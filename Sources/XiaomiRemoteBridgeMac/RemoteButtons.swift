@@ -113,12 +113,16 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case claudeEffortMenu
     case claudeSideChat
     case claudeRecentSessions
+    case claudeNewSession
+    case claudeNewSessionInFolder
 
     var id: String { rawValue }
 
     var isClaude: Bool {
         switch self {
-        case .claudeModelMenu, .claudeEffortMenu, .claudeSideChat, .claudeRecentSessions: return true
+        case .claudeModelMenu, .claudeEffortMenu, .claudeSideChat, .claudeRecentSessions,
+             .claudeNewSession, .claudeNewSessionInFolder:
+            return true
         default: return false
         }
     }
@@ -155,6 +159,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .claudeEffortMenu: return "推理强度"
         case .claudeSideChat: return "By the way 侧聊"
         case .claudeRecentSessions: return "最近会话"
+        case .claudeNewSession: return "新建会话"
+        case .claudeNewSessionInFolder: return "新会话·选目录"
         }
     }
 }
@@ -307,6 +313,7 @@ struct ButtonBindingLayers: Equatable {
         .doubleTap(.menu): .preset(.claudeEffortMenu),
         .hold(.ok): .preset(.claudeSideChat),
         .hold(.home): .preset(.claudeRecentSessions),
+        .hold(.back): .preset(.claudeNewSessionInFolder),
     ]
 
     static let defaults = ButtonBindingLayers(
