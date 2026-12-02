@@ -21,11 +21,12 @@ private struct PrimaryButtonBody: View {
             .font(.system(size: 18, weight: .semibold, design: .rounded))
             .foregroundColor(isEnabled ? Palette.onColor : Palette.muted)
             .frame(maxWidth: .infinity, minHeight: 58)
-            .liquidGlass(tint: isEnabled ? color : nil, in: shape) {
+            // Solid, not glass: tinted glass washes the label out on a plain page.
+            .background(
                 shape
                     .fill(isEnabled ? color : Palette.disabled)
                     .brightness(configuration.isPressed ? -0.06 : 0)
-            }
+            )
             .contentShape(shape)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .offset(y: configuration.isPressed ? 2 : 0)
@@ -97,28 +98,29 @@ struct SwitchRow: View {
     }
 }
 
-/// The rounded container used for cards and row groups. A `tint` washes the
-/// card in a state color.
+/// The rounded container used for cards and row groups: an opaque content
+/// surface, never glass. A `tint` washes the card in a state color.
 struct CardBackground: ViewModifier {
     var tint: Color?
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         content
-            .liquidGlass(tint: tint?.opacity(0.18), in: shape) {
+            .background(
                 ZStack {
                     Palette.card
                     tint?.opacity(0.07)
                 }
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(tint?.opacity(0.22) ?? Palette.line, lineWidth: 1))
-            }
+            )
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(tint?.opacity(0.22) ?? Palette.line, lineWidth: 1))
     }
 }
 
 extension View {
     /// Liquid Glass on macOS 26 and later, shaped by `shape` and washed with
-    /// `tint`; earlier systems draw `fallback` behind the view instead.
+    /// `tint`; earlier systems draw `fallback` behind the view instead. Only for
+    /// controls floating over content: glass needs something behind it to bend.
     @ViewBuilder
     func liquidGlass<S: Shape, Fallback: View>(
         tint: Color?,

@@ -1,21 +1,5 @@
 import AppKit
 import CoreImage
-import SwiftUI
-
-/// The window's backdrop: the system's translucent material, which blurs the
-/// desktop behind the window so every screen picks up the wallpaper's tone.
-struct DesktopMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
-        // Stay translucent when the window is in the background too.
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
 
 /// The hue of the current desktop picture. Palette keeps only the hue and pins
 /// saturation and brightness low, so a vivid wallpaper still yields a quiet accent.

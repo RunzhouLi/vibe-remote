@@ -347,10 +347,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         window.title = "Vibe Remote"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        // No appearance is pinned: the window and Palette follow the system. The
-        // window is clear so DesktopMaterial can blur the desktop through it.
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        // No appearance is pinned: the window and Palette follow the system.
+        window.backgroundColor = Palette.windowBackground
         window.contentViewController = hostingController
         window.delegate = self
         window.isReleasedWhenClosed = false

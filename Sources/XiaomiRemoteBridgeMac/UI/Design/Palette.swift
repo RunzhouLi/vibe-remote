@@ -6,13 +6,13 @@ import SwiftUI
 /// desaturated, so state reads from shape and words before color. State colors
 /// are still spaced in lightness so they stay apart without relying on hue.
 enum Palette {
-    /// A solid stand-in for the window backdrop, for text drawn on `ink`.
+    /// Surfaces are opaque so text always reads, and take the desktop picture's
+    /// hue at a saturation too low to name: the window matches the desktop's
+    /// tone without showing the desktop through.
     static let background = Color(windowBackground)
-    /// Cards and wells are see-through so the desktop material shows under them;
-    /// depth comes from opacity, not shadows.
-    static let card = adaptive(light: 0xFFFFFF, lightAlpha: 0.62, dark: 0xFFFFFF, darkAlpha: 0.06)
+    static let card = Color(surface(light: (0.015, 0.995), dark: (0.07, 0.155)))
     /// A recessed well inside a card, like the track of a segmented control.
-    static let well = adaptive(light: 0x000000, lightAlpha: 0.05, dark: 0x000000, darkAlpha: 0.22)
+    static let well = Color(surface(light: (0.045, 0.925), dark: (0.09, 0.095)))
     static let line = adaptive(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.09)
     static let ink = adaptive(light: 0x2E2D2B, dark: 0xE4E2DD)
     static let muted = adaptive(light: 0x8C8983, dark: 0x8D8A85)
@@ -32,7 +32,7 @@ enum Palette {
     static let paused = adaptive(light: 0xA8AAAD, dark: 0x7D8085)
 
     /// The AppKit window behind every SwiftUI screen.
-    static let windowBackground = dynamic(light: 0xF5F4F2, dark: 0x1A1A19)
+    static let windowBackground = surface(light: (0.04, 0.955), dark: (0.08, 0.115))
 
     private static func adaptive(light: Int, dark: Int) -> Color {
         Color(dynamic(light: light, dark: dark))
@@ -43,6 +43,16 @@ enum Palette {
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             return rgb(isDark ? dark : light).withAlphaComponent(isDark ? darkAlpha : lightAlpha)
         })
+    }
+
+    private static func surface(
+        light: (saturation: CGFloat, brightness: CGFloat),
+        dark: (saturation: CGFloat, brightness: CGFloat)
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let tone = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(hue: desktopHue, saturation: tone.saturation, brightness: tone.brightness, alpha: 1)
+        }
     }
 
     private static func tinted(
