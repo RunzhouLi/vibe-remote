@@ -34,7 +34,7 @@ test -f "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 test -f "$APP/Contents/Resources/COPYRIGHT"
 test -f "$APP/Contents/Resources/RC003-remote-photo.png"
 test -f "$APP/Contents/Resources/ARN9-remote-photo.png"
-test -f "$APP/Contents/Resources/OpenVoiceBridge.icns"
+test -f "$APP/Contents/Resources/VibeRemote.icns"
 test -f "$APP/Contents/Resources/device-profiles/xiaomi-rc003.json"
 test -f "$APP/Contents/Resources/device-profiles/xiaomi-arn9.json"
 test -f "$APP/Contents/Resources/device-profiles/dji-mic-2.json"
@@ -53,7 +53,7 @@ test "$(plutil -extract CFBundleIdentifier raw -o - "$PLIST")" = \
   "io.github.runzhouli.VibeRemote"
 test "$(plutil -extract LSUIElement raw -o - "$PLIST")" = "false"
 test "$(plutil -extract CFBundleIconFile raw -o - "$PLIST")" = \
-  "OpenVoiceBridge.icns"
+  "VibeRemote.icns"
 test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "11.0"
 test -n "$(plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$PLIST")"
 
@@ -115,7 +115,7 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   done
 fi
 
-EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/OpenVoiceBridge.icns\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/_CodeSignature/CodeResources'
+EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/_CodeSignature/CodeResources'
 ACTUAL_FILES="$(find "$APP/Contents" -type f -print | sed "s#^$APP/##" | LC_ALL=C sort)"
 NOTARIZED_EXPECTED_FILES=$'Contents/CodeResources\n'"$EXPECTED_FILES"
 if [[ "$ACTUAL_FILES" = "$NOTARIZED_EXPECTED_FILES" ]]; then

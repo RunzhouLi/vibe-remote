@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3B3F"/>
+      <stop offset="1" stop-color="#232427"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: 824pt squircle centred on a 1024 canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#base)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <path d="M276 392 L396 512 L276 632" fill="none" stroke="#CFCAC0" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="462" y="452" width="50" height="120" rx="25" fill="#8FA3B8"/>
+  <rect x="550" y="372" width="50" height="280" rx="25" fill="#8FA3B8"/>
+  <rect x="638" y="422" width="50" height="180" rx="25" fill="#8FA3B8"/>
+  <rect x="726" y="472" width="50" height="80" rx="25" fill="#8FA3B8"/>
+</svg>

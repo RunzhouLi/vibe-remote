@@ -222,7 +222,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private func setIcon(_ health: BridgeHealth) {
         let (symbol, color): (String, Color?) = {
             switch health {
-            case .ready: return (model.isStreaming ? "mic.fill" : "dot.radiowaves.left.and.right", nil)
+            case .ready: return (model.isStreaming ? "mic.fill" : Self.appGlyph, nil)
             case .paused: return ("pause.circle", Palette.paused)
             case .attention: return ("exclamationmark.circle.fill", Palette.attention)
             case .broken: return ("xmark.circle.fill", Palette.broken)
@@ -230,7 +230,9 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         }()
         guard shownIcon != symbol else { return }
         shownIcon = symbol
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Vibe Remote")
+        let image = symbol == Self.appGlyph
+            ? Self.appGlyphImage
+            : NSImage(systemSymbolName: symbol, accessibilityDescription: "Vibe Remote")
         guard let color, #available(macOS 12.0, *) else {
             image?.isTemplate = true
             statusItem?.button?.image = image
@@ -240,6 +242,36 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         colored?.isTemplate = false
         statusItem?.button?.image = colored
     }
+
+    private static let appGlyph = "vibe-remote.prompt-wave"
+
+    /// The app icon's prompt-and-wave mark as a menu-bar template image, so it
+    /// follows the menu bar's light or dark tint like a system symbol.
+    private static let appGlyphImage: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.set()
+            let chevron = NSBezierPath()
+            chevron.move(to: NSPoint(x: 2, y: 5))
+            chevron.line(to: NSPoint(x: 6, y: 9))
+            chevron.line(to: NSPoint(x: 2, y: 13))
+            chevron.lineWidth = 1.8
+            chevron.lineCapStyle = .round
+            chevron.lineJoinStyle = .round
+            chevron.stroke()
+            for (x, height) in [(8.5, 4.0), (11.5, 10.0), (14.5, 6.0), (17.0, 2.6)] {
+                let bar = NSBezierPath()
+                bar.move(to: NSPoint(x: x, y: 9 - height / 2))
+                bar.line(to: NSPoint(x: x, y: 9 + height / 2))
+                bar.lineWidth = 1.8
+                bar.lineCapStyle = .round
+                bar.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Vibe Remote"
+        return image
+    }()
 
     @objc private func performNextAction() {
         switch BridgeHealth(model.snapshot) {

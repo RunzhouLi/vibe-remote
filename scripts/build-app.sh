@@ -84,8 +84,8 @@ ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/Resources/ARN9-remote-photo.png" \
   "$APP_DIR/Contents/Resources/ARN9-remote-photo.png"
 ditto --norsrc --noextattr --noqtn --noacl \
-  "$ROOT/Resources/OpenVoiceBridge.icns" \
-  "$APP_DIR/Contents/Resources/OpenVoiceBridge.icns"
+  "$ROOT/Resources/VibeRemote.icns" \
+  "$APP_DIR/Contents/Resources/VibeRemote.icns"
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/device-profiles" \
   "$APP_DIR/Contents/Resources/device-profiles"
