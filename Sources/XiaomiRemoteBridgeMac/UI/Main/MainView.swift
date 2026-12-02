@@ -55,6 +55,7 @@ struct MainView: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .noFocusRing()
                 }
             }
             .padding(4)
@@ -76,7 +77,20 @@ struct MainView: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 24)
         .frame(minWidth: 720, minHeight: 640)
-        .background(Palette.background)
+        .background(DesktopMaterial().ignoresSafeArea())
         .onReceive(ticker) { _ in model.refreshPermissionGrants() }
+    }
+}
+
+private extension View {
+    /// The tab pills show selection themselves; the system focus ring around the
+    /// first pill just looks like a stray outline.
+    @ViewBuilder
+    func noFocusRing() -> some View {
+        if #available(macOS 14.0, *) {
+            focusEffectDisabled()
+        } else {
+            self
+        }
     }
 }

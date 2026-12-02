@@ -42,7 +42,7 @@ struct SetupView: View {
         }
         .padding(32)
         .frame(width: 560, height: 700)
-        .background(Palette.background)
+        .background(DesktopMaterial().ignoresSafeArea())
         .onChange(of: target) { advance(to: $0) }
         .onChange(of: model.snapshot.voiceChannel) { _ in adoptVoiceChannelIfShown() }
         .onAppear(perform: adoptVoiceChannelIfShown)

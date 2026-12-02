@@ -325,6 +325,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         size: NSSize,
         resizable: Bool
     ) -> NSWindowController {
+        Palette.desktopHue = DesktopTint.currentHue()
         let hostingController = NSHostingController(rootView: rootView)
         // The window owns its size. Letting NSHostingController also push the
         // SwiftUI tree's preferred/intrinsic size back into a resizable AppKit
@@ -338,16 +339,18 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: resizable
-                ? [.titled, .closable, .miniaturizable, .resizable]
-                : [.titled, .closable, .miniaturizable],
+                ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+                : [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Vibe Remote"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        // No appearance is pinned: the window and Palette follow the system.
-        window.backgroundColor = Palette.windowBackground
+        // No appearance is pinned: the window and Palette follow the system. The
+        // window is clear so DesktopMaterial can blur the desktop through it.
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.contentViewController = hostingController
         window.delegate = self
         window.isReleasedWhenClosed = false

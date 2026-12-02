@@ -6,17 +6,24 @@ import SwiftUI
 /// desaturated, so state reads from shape and words before color. State colors
 /// are still spaced in lightness so they stay apart without relying on hue.
 enum Palette {
+    /// A solid stand-in for the window backdrop, for text drawn on `ink`.
     static let background = Color(windowBackground)
-    static let card = adaptive(light: 0xFCFCFB, dark: 0x232322)
+    /// Cards and wells are see-through so the desktop material shows under them;
+    /// depth comes from opacity, not shadows.
+    static let card = adaptive(light: 0xFFFFFF, lightAlpha: 0.62, dark: 0xFFFFFF, darkAlpha: 0.06)
     /// A recessed well inside a card, like the track of a segmented control.
-    static let well = adaptive(light: 0xEFEEEB, dark: 0x1D1D1C)
-    static let line = adaptive(light: 0xE5E3DF, dark: 0x302F2E)
+    static let well = adaptive(light: 0x000000, lightAlpha: 0.05, dark: 0x000000, darkAlpha: 0.22)
+    static let line = adaptive(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.09)
     static let ink = adaptive(light: 0x2E2D2B, dark: 0xE4E2DD)
     static let muted = adaptive(light: 0x8C8983, dark: 0x8D8A85)
     /// Text and symbols drawn on a filled accent or state color.
     static let onColor = Color.white
-    static let accent = adaptive(light: 0x566E8C, dark: 0x6F88A6)
-    static let accentPressed = adaptive(light: 0x4A6079, dark: 0x627A97)
+    /// Takes its hue from the desktop picture (`desktopHue`) at fixed, low
+    /// saturation and brightness.
+    static let accent = tinted(light: (0.30, 0.55), dark: (0.30, 0.66))
+    static let accentPressed = tinted(light: (0.32, 0.47), dark: (0.32, 0.58))
+    /// Set from `DesktopTint` whenever a window is built; colors resolve it at draw time.
+    static var desktopHue = DesktopTint.fallbackHue
     static let disabled = adaptive(light: 0xE0DEDA, dark: 0x3A3937)
 
     static let ok = adaptive(light: 0x6F9A74, dark: 0x7AA37F)
@@ -31,16 +38,36 @@ enum Palette {
         Color(dynamic(light: light, dark: dark))
     }
 
+    private static func adaptive(light: Int, lightAlpha: CGFloat, dark: Int, darkAlpha: CGFloat) -> Color {
+        Color(NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return rgb(isDark ? dark : light).withAlphaComponent(isDark ? darkAlpha : lightAlpha)
+        })
+    }
+
+    private static func tinted(
+        light: (saturation: CGFloat, brightness: CGFloat),
+        dark: (saturation: CGFloat, brightness: CGFloat)
+    ) -> Color {
+        Color(NSColor(name: nil) { appearance in
+            let tone = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(hue: desktopHue, saturation: tone.saturation, brightness: tone.brightness, alpha: 1)
+        })
+    }
+
+    private static func rgb(_ hex: Int) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
     private static func dynamic(light: Int, dark: Int) -> NSColor {
         NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let hex = isDark ? dark : light
-            return NSColor(
-                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
-                green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: 1
-            )
+            return rgb(isDark ? dark : light)
         }
     }
 }
