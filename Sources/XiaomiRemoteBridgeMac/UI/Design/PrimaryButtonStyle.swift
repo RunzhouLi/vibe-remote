@@ -18,19 +18,13 @@ private struct PrimaryButtonBody: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         configuration.label
-            .font(.system(size: 19, weight: .bold, design: .rounded))
+            .font(.system(size: 18, weight: .semibold, design: .rounded))
             .foregroundColor(isEnabled ? Palette.onColor : Palette.muted)
             .frame(maxWidth: .infinity, minHeight: 58)
             .background(
                 shape
                     .fill(isEnabled ? color : Palette.disabled)
-                    .brightness(configuration.isPressed ? -0.08 : 0)
-                    // A soft glow under the button that flattens as it sinks.
-                    .shadow(
-                        color: isEnabled ? color.opacity(configuration.isPressed ? 0.15 : 0.35) : .clear,
-                        radius: configuration.isPressed ? 2 : 10,
-                        y: configuration.isPressed ? 1 : 5
-                    )
+                    .brightness(configuration.isPressed ? -0.06 : 0)
             )
             .contentShape(shape)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -88,7 +82,7 @@ struct SwitchRow: View {
                         .fill(Palette.onColor)
                         .frame(width: 24, height: 24)
                         .padding(3)
-                        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
+                        .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
                 }
                 .animation(.easeOut(duration: 0.15), value: isOn)
             }
@@ -114,12 +108,11 @@ struct CardBackground: ViewModifier {
             .background(
                 ZStack {
                     Palette.card
-                    tint?.opacity(0.13)
+                    tint?.opacity(0.07)
                 }
             )
             .clipShape(shape)
-            .overlay(shape.strokeBorder(tint?.opacity(0.35) ?? Palette.line, lineWidth: 1.5))
-            .shadow(color: Color.black.opacity(0.04), radius: 10, y: 3)
+            .overlay(shape.strokeBorder(tint?.opacity(0.22) ?? Palette.line, lineWidth: 1))
     }
 }
 

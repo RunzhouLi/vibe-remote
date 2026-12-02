@@ -131,7 +131,7 @@ private struct StatusCard<Action: View>: View {
         VStack(spacing: 20) {
             StateBadge(glyph: glyph, color: color)
             Text(title)
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .semibold, design: .rounded))
                 .foregroundColor(Palette.ink)
                 .multilineTextAlignment(.center)
             action
@@ -163,7 +163,7 @@ private struct BatteryTile: View {
             HStack(spacing: 12) {
                 BatteryGlyph(fraction: CGFloat(percent) / 100, color: color)
                 Text("\(percent)%")
-                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
                     .foregroundColor(Palette.ink)
             }
             .frame(minHeight: 52)
@@ -235,7 +235,7 @@ private struct HowToTile: View {
                 )
                 .padding(5)
             Text(text)
-                .font(.system(size: 21, weight: .heavy, design: .rounded))
+                .font(.system(size: 21, weight: .semibold, design: .rounded))
                 .foregroundColor(Palette.ink)
             Spacer(minLength: 0)
         }

@@ -85,7 +85,7 @@ struct KeysView: View {
     private func section<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.system(size: 24, weight: .heavy, design: .rounded))
+                .font(.system(size: 24, weight: .semibold, design: .rounded))
                 .foregroundColor(Palette.ink)
                 .padding(.leading, 4)
             VStack(spacing: 0) { rows() }
@@ -206,7 +206,7 @@ struct KeysView: View {
                 }
             } label: {
                     Image(systemName: "plus")
-                    .font(.system(size: 14, weight: .heavy))
+                    .font(.system(size: 14, weight: .semibold))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()

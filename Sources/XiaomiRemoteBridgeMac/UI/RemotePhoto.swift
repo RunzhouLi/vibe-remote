@@ -88,7 +88,6 @@ struct RemotePhoto: View {
                     style: StrokeStyle(lineWidth: isOn ? 3 : 2, dash: isOn ? [] : [4, 3])
                 )
             )
-            .shadow(color: isOn ? highlightColor.opacity(0.6) : .clear, radius: 6)
             .contentShape(shape)
             .frame(width: frame.width * width, height: frame.height * height)
             .position(x: frame.midX * width, y: frame.midY * height)

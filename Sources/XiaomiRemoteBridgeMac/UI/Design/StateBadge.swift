@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A big round state mark: a filled disc with a soft halo and a bold glyph.
+/// A big round state mark: a filled disc with a faint halo and a glyph.
 struct StateBadge: View {
     let glyph: String
     let color: Color
@@ -9,14 +9,13 @@ struct StateBadge: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(color.opacity(0.18))
+                .fill(color.opacity(0.10))
                 .frame(width: size * 1.3, height: size * 1.3)
             Circle()
                 .fill(color)
                 .frame(width: size, height: size)
-                .shadow(color: color.opacity(0.45), radius: 10, y: 4)
             Image(systemName: glyph)
-                .font(.system(size: size * 0.44, weight: .heavy))
+                .font(.system(size: size * 0.42, weight: .semibold))
                 // The light attention yellow needs dark ink to stay readable.
                 .foregroundColor(color == Palette.attention ? Color.black.opacity(0.72) : Palette.onColor)
         }

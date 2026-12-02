@@ -189,7 +189,7 @@ private struct StepLayout<Illustration: View>: View {
         VStack(spacing: 28) {
             illustration()
             Text(title)
-                .font(.system(size: 28, weight: .heavy, design: .rounded))
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
                 .foregroundColor(Palette.ink)
                 .lineSpacing(4)
                 .multilineTextAlignment(.center)
@@ -214,7 +214,6 @@ private struct StepSymbol: View {
             Circle()
                 .fill(Palette.accent)
                 .frame(width: 140, height: 140)
-                .shadow(color: Palette.accent.opacity(0.4), radius: 14, y: 6)
             Image(systemName: name)
                 .font(.system(size: 60, weight: .bold))
                 .foregroundColor(Palette.onColor)
@@ -285,7 +284,7 @@ private struct DoneSummary: View {
         VStack(spacing: 28) {
             StateBadge(glyph: "checkmark", color: Palette.ok, size: 72)
             Text("好了")
-                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .font(.system(size: 34, weight: .semibold, design: .rounded))
                 .foregroundColor(Palette.ink)
             HStack(alignment: .center, spacing: 28) {
                 RemotePhoto(
