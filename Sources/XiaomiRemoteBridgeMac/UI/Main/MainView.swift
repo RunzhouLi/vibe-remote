@@ -4,6 +4,7 @@ import SwiftUI
 struct MainView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
+    let updates: AppUpdateController
     let openSetup: () -> Void
 
     @State private var tab = Tab.home
@@ -31,7 +32,8 @@ struct MainView: View {
         }
     }
 
-    init(model: BridgeAppModel, openSetup: @escaping () -> Void) {
+    init(model: BridgeAppModel, updates: AppUpdateController, openSetup: @escaping () -> Void) {
+        self.updates = updates
         RemoteImageCatalog.prewarm()
         self.model = model
         settings = model.settings
@@ -43,7 +45,7 @@ struct MainView: View {
             switch tab {
             case .home: HomeView(model: model, openSetup: openSetup)
             case .keys: KeysView(model: model)
-            case .settings: SettingsTab(model: model)
+            case .settings: SettingsTab(model: model, updates: updates)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

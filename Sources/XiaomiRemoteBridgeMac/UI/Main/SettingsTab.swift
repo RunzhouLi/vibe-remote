@@ -5,13 +5,15 @@ struct SettingsTab: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
     @ObservedObject var launchAtLogin: LaunchAtLoginManager
+    @ObservedObject var updates: AppUpdateController
     @State private var recordingHotKey = false
     @State private var diagnosticsExpanded = false
 
-    init(model: BridgeAppModel) {
+    init(model: BridgeAppModel, updates: AppUpdateController) {
         self.model = model
         settings = model.settings
         launchAtLogin = model.launchAtLoginManager
+        self.updates = updates
     }
 
     var body: some View {
@@ -50,6 +52,8 @@ struct SettingsTab: View {
                 }
                 .card()
 
+                updatesCard
+
                 DisclosureGroup("诊断", isExpanded: $diagnosticsExpanded) {
                     DiagnosticsSection(model: model)
                         .padding(.top, 12)
@@ -61,6 +65,33 @@ struct SettingsTab: View {
             .padding(.bottom, 8)
         }
         .onAppear { model.refreshLaunchAtLoginStatus() }
+    }
+
+    /// The version, Sparkle's daily check, and a manual check. Installing always
+    /// waits for the user to agree in Sparkle's own window.
+    private var updatesCard: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("版本")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Palette.ink)
+                Spacer()
+                Text(UpdatePolicy.displayVersion())
+                    .font(.system(size: 15))
+                    .foregroundColor(Palette.muted)
+                Button("检查更新…") { updates.checkForUpdates() }
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(!updates.canCheckForUpdates)
+                    .padding(.leading, 12)
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: 56)
+            Divider().padding(.leading, 18)
+            SwitchRow(title: "每天自动检查更新", isOn: updates.automaticallyChecksForUpdates) {
+                updates.setAutomaticallyChecksForUpdates($0)
+            }
+        }
+        .card()
     }
 
     /// Mic gain in dB behind three plain steps. A value saved by the old slider

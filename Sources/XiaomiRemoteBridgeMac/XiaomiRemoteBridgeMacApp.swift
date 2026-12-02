@@ -36,6 +36,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private let computerMicItem = NSMenuItem(title: "麦克风：电脑", action: nil, keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "暂停遥控器", action: nil, keyEquivalent: "")
     private let hud = TransientHUD()
+    private let updates = AppUpdateController()
     private lazy var inputToggleHotKey = GlobalHotKey { [weak self] in
         self?.toggleSystemInput()
     }
@@ -57,6 +58,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .sink { [weak self] note in (note.object as? String).map { self?.hud.show($0, seconds: 3) } }
             .store(in: &subscriptions)
         configureStatusItem()
+        updates.start()
         observeModel()
         model.reconcileLaunchAtLogin()
         model.startIfNeeded()
@@ -128,6 +130,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         menu.addItem(.separator())
         menu.addItem(pauseItem)
         menu.addItem(menuItem("打开 Vibe Remote…", action: #selector(showMain)))
+        menu.addItem(updates.makeCheckForUpdatesMenuItem())
         menu.addItem(.separator())
         menu.addItem(menuItem("退出", action: #selector(quit)))
         item.menu = menu
@@ -328,7 +331,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     @objc private func showMain() {
         if mainWindowController == nil {
             let controller = makeWindowController(
-                MainView(model: model) { [weak self] in self?.showSetup() },
+                MainView(model: model, updates: updates) { [weak self] in self?.showSetup() },
                 size: NSSize(width: 1180, height: 800),
                 resizable: true
             )

@@ -587,7 +587,7 @@ enum RecipePlanner {
                 walk(then, number: label + ".是.", depth: depth + 1, reachable: reachable && (!decided || present), nodes: nodes, changed: &thenChanged, lines: &lines)
                 walk(other, number: label + ".否.", depth: depth + 1, reachable: reachable && (!decided || !present), nodes: nodes, changed: &otherChanged, lines: &lines)
                 changed = changed || thenChanged || otherChanged
-            case let .repeatSteps(max, until, body):
+            case let .repeatSteps(_, until, body):
                 let worst = Recipe.worstCaseActions([step])
                 let now = until.map { "，现在\($0.holds(in: nodes) ? "已满足" : "未满足")" } ?? ""
                 add("最坏情况执行 \(worst) 个动作\(now)", .ok)

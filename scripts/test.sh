@@ -11,6 +11,7 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/DeviceProfileCatalog.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/BluetoothLifecycle.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/RemoteButtons.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/UpdatePolicy.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/Recipe.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/ModelProvider.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/ShortcutSession.swift" \
@@ -31,6 +32,25 @@ xcrun swiftc \
 OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" OVB_RECIPES_DIR="$ROOT/Resources/recipes" "$OUTPUT"
 
 python3 "$ROOT/scripts/validate-device-profiles.py"
+
+SPARKLE_FRAMEWORK="$ROOT/Vendor/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+test "$(plutil -extract CFBundleShortVersionString raw -o - "$SPARKLE_FRAMEWORK/Versions/B/Resources/Info.plist")" = "2.9.2"
+codesign --verify --deep --strict "$SPARKLE_FRAMEWORK"
+print "PASS vendored Sparkle framework is the reviewed 2.9.2 bundle and its upstream code seal is intact"
+
+INFO_PLIST="$ROOT/Resources/Info.plist"
+test "$(plutil -extract SUFeedURL raw -o - "$INFO_PLIST")" = \
+  "https://github.com/RunzhouLi/vibe-remote/releases/latest/download/appcast.xml"
+test "$(plutil -extract SUPublicEDKey raw -o - "$INFO_PLIST")" = "WwfJgpcMNKPPpQxPIhV5YIh0DBJbQ/AQaTTUC3ulphs="
+test "$(plutil -extract SUEnableAutomaticChecks raw -o - "$INFO_PLIST")" = "true"
+test "$(plutil -extract SUScheduledCheckInterval raw -o - "$INFO_PLIST")" = "86400"
+test "$(plutil -extract SUAutomaticallyUpdate raw -o - "$INFO_PLIST")" = "false"
+test "$(plutil -extract SUAllowsAutomaticUpdates raw -o - "$INFO_PLIST")" = "false"
+test "$(plutil -extract SUEnableSystemProfiling raw -o - "$INFO_PLIST")" = "false"
+test "$(plutil -extract SURequireSignedFeed raw -o - "$INFO_PLIST")" = "true"
+test "$(plutil -extract SUVerifyUpdateBeforeExtraction raw -o - "$INFO_PLIST")" = "true"
+test -f "$ROOT/release-notes/v$(plutil -extract CFBundleShortVersionString raw -o - "$INFO_PLIST").md"
+print "PASS Sparkle feed, EdDSA key, signed feed, daily check, no silent install, no profiling, and release notes are pinned"
 
 UI_DIR="$ROOT/Sources/XiaomiRemoteBridgeMac/UI"
 if [ "$(rg -c 'NSImage\(contentsOf:' "$ROOT/Sources/XiaomiRemoteBridgeMac")" != "$UI_DIR/RemotePhoto.swift:1" ]; then

@@ -11,9 +11,21 @@ let package = Package(
         )
     ],
     targets: [
+        // Sparkle 2.9.2, vendored and pinned; see scripts/test.sh.
+        .binaryTarget(
+            name: "Sparkle",
+            path: "Vendor/Sparkle.xcframework"
+        ),
         .executableTarget(
             name: "XiaomiRemoteBridgeMac",
-            path: "Sources/XiaomiRemoteBridgeMac"
+            dependencies: ["Sparkle"],
+            path: "Sources/XiaomiRemoteBridgeMac",
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-rpath",
+                    "-Xlinker", "@executable_path/../Frameworks"
+                ])
+            ]
         ),
         .testTarget(
             name: "XiaomiRemoteBridgeMacTests",
