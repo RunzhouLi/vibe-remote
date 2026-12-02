@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 private var passed = 0
@@ -2041,6 +2042,22 @@ check(
         !SetupStep.heardSpeech(speechLevel(rms: -25, age: 5)) &&
         !SetupStep.heardSpeech(.empty),
     "setup: only recent remote audio above the noise floor counts as speech"
+)
+
+// Regression: a CoreAudio default-device callback rebuilt the voice output and
+// called AVAudioPlayerNode.play() on an engine that was not running. play() then
+// raised an Objective-C exception and aborted the app.
+let stoppedEngine = AVAudioEngine()
+let idlePlayer = AVAudioPlayerNode()
+check(
+    !VirtualAudioOutput.startPlayer(idlePlayer, in: stoppedEngine),
+    "voice output: a player not attached to the engine is never started"
+)
+stoppedEngine.attach(idlePlayer)
+stoppedEngine.connect(idlePlayer, to: stoppedEngine.mainMixerNode, format: nil)
+check(
+    !VirtualAudioOutput.startPlayer(idlePlayer, in: stoppedEngine) && !idlePlayer.isPlaying,
+    "voice output: a player on a stopped engine is never started"
 )
 
 print("RESULT passed=\(passed) failed=\(failed)")

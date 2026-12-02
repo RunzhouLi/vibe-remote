@@ -177,6 +177,9 @@ final class VirtualAudioOutput {
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
+    private var engineConfigurationObserver: NSObjectProtocol?
+    private var pendingReconfigure: DispatchWorkItem?
+    private var failedStarts = 0
     private let diagnostics: AudioPathDiagnostics
     private let sourceFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
@@ -191,6 +194,11 @@ final class VirtualAudioOutput {
     ].map {
         AudioObjectPropertyAddress(mSelector: $0, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
+    /// CoreAudio fires default-device changes in bursts while Bluetooth devices
+    /// connect or the Mac wakes. Rebuilding on every callback hits the HAL while it
+    /// is still settling, so callbacks are coalesced and the rebuild runs once.
+    private static let reconfigureDelay: TimeInterval = 0.5
+    private static let maxFailedStarts = 3
 
     private(set) var status = "未选择语音输出设备"
 
@@ -200,11 +208,28 @@ final class VirtualAudioOutput {
 
     @discardableResult
     func configure(deviceUID: String) -> Bool {
+        failedStarts = 0
+        return rebuild(deviceUID: deviceUID)
+    }
+
+    /// Starts `player` only when `engine` is running and the player is attached to
+    /// it. `AVAudioPlayerNode.play()` raises an Objective-C exception otherwise,
+    /// which Swift cannot catch, so every play must go through this check.
+    static func startPlayer(_ player: AVAudioPlayerNode, in engine: AVAudioEngine) -> Bool {
+        guard engine.isRunning, player.engine === engine else { return false }
+        player.play()
+        return true
+    }
+
+    private func rebuild(deviceUID: String) -> Bool {
         stop()
         guard !deviceUID.isEmpty else {
             status = "未选择语音输出设备"
             return false
         }
+        // Listen before trying to start, so an output that is unavailable or fails
+        // to start right now (for example during wake) is rebuilt on the next change.
+        observeDeviceChanges(deviceUID: deviceUID)
         guard let device = CoreAudioDeviceCatalog.outputDevices().first(where: { $0.uid == deviceUID }) else {
             status = "所选语音输出设备不可用"
             return false
@@ -236,32 +261,68 @@ final class VirtualAudioOutput {
         do {
             engine.prepare()
             try engine.start()
-            player.play()
-            self.engine = engine
-            self.player = player
-            // A system default device change (our own default-input switch included)
-            // silently stops this engine's output to the explicit device without an
-            // AVAudioEngineConfigurationChange, so speech stops reaching the voice
-            // device. Rebuild the engine whenever either default changes.
-            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                AppLogger.shared.write("AUDIO RECONFIGURE reason=default_device_changed")
-                self?.configure(deviceUID: deviceUID)
-            }
-            Self.defaultDeviceAddresses.forEach { address in
-                var address = address
-                AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
-            }
-            defaultDeviceListener = listener
-            status = "语音输出：\(device.name)"
-            // Log de-identified: the device name/UID is shown in the UI status
-            // above but must never be written to the on-disk log.
-            AppLogger.shared.write("AUDIO READY")
-            return true
         } catch {
-            status = "启动音频输出失败：\(error.localizedDescription)"
-            AppLogger.shared.write("AUDIO ERROR start_failed=\(error.localizedDescription)")
-            return false
+            engine.stop()
+            return startFailed(deviceUID: deviceUID, reason: error.localizedDescription)
         }
+        // While the HAL is still switching devices, start() can return without
+        // error and the engine is already stopped again by the time play() runs.
+        guard Self.startPlayer(player, in: engine) else {
+            engine.stop()
+            return startFailed(deviceUID: deviceUID, reason: "engine_not_running")
+        }
+        self.engine = engine
+        self.player = player
+        // Device loss or a format change stops this engine and posts this
+        // notification on an arbitrary thread; rebuild instead of staying silent.
+        engineConfigurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            self?.scheduleReconfigure(deviceUID: deviceUID, reason: "engine_configuration_changed")
+        }
+        failedStarts = 0
+        status = "语音输出：\(device.name)"
+        // Log de-identified: the device name/UID is shown in the UI status
+        // above but must never be written to the on-disk log.
+        AppLogger.shared.write("AUDIO READY")
+        return true
+    }
+
+    private func observeDeviceChanges(deviceUID: String) {
+        // A system default device change (our own default-input switch included)
+        // silently stops this engine's output to the explicit device without an
+        // AVAudioEngineConfigurationChange, so speech stops reaching the voice
+        // device. Rebuild the engine whenever either default changes.
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.scheduleReconfigure(deviceUID: deviceUID, reason: "default_device_changed")
+        }
+        Self.defaultDeviceAddresses.forEach { address in
+            var address = address
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+        }
+        defaultDeviceListener = listener
+    }
+
+    private func scheduleReconfigure(deviceUID: String, reason: String) {
+        pendingReconfigure?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            AppLogger.shared.write("AUDIO RECONFIGURE reason=\(reason)")
+            _ = self?.rebuild(deviceUID: deviceUID)
+        }
+        pendingReconfigure = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reconfigureDelay, execute: work)
+    }
+
+    private func startFailed(deviceUID: String, reason: String) -> Bool {
+        failedStarts += 1
+        status = "启动音频输出失败：\(reason)"
+        AppLogger.shared.write("AUDIO ERROR start_failed=\(reason) attempt=\(failedStarts)")
+        if failedStarts < Self.maxFailedStarts {
+            scheduleReconfigure(deviceUID: deviceUID, reason: "retry_after_start_failure")
+        }
+        return false
     }
 
     private func makeBuffer(samples: [Int16]) -> AVAudioPCMBuffer? {
@@ -318,13 +379,19 @@ final class VirtualAudioOutput {
     }
 
     private func flushPlayer() {
-        guard let player, engine?.isRunning == true else { return }
+        guard let player, let engine, engine.isRunning else { return }
         player.stop()
         player.reset()
-        player.play()
+        _ = Self.startPlayer(player, in: engine)
     }
 
     func stop() {
+        pendingReconfigure?.cancel()
+        pendingReconfigure = nil
+        if let observer = engineConfigurationObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        engineConfigurationObserver = nil
         if let listener = defaultDeviceListener {
             Self.defaultDeviceAddresses.forEach { address in
                 var address = address

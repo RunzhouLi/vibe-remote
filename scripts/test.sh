@@ -19,6 +19,7 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/RemoteVoiceFunctionMapper.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppLogger.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AudioPathDiagnostics.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/AudioOutput.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/SystemInputPolicy.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/UI/Onboarding/SetupFlow.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/DiagnosticsChecklist.swift" \
