@@ -17,8 +17,7 @@
 Vibe Remote 是一个 macOS 菜单栏应用。它通过蓝牙连接小米遥控器，把遥控器的麦克风变成 Mac 上的一路麦克风，把每个按键变成你想要的快捷键，并且会根据前台应用切换按键含义。默认配置是为 Claude Code（终端 CLI 和 Claude 桌面版的 Code 标签）调好的。
 
 <p align="center">
-  <img src="docs/images/home.png" width="49%" alt="主页：连接状态、遥控器电量、麦克风切换、按住说话">
-  <img src="docs/images/keys-claude.png" width="49%" alt="按键页：遥控器居中，每个键的单击、双击、长按一次铺开，Claude 图层改写的手势带圆点">
+  <img src="docs/images/keys-claude.png" alt="按键页：遥控器居中，每个键的单击、双击、长按一次铺开，Claude 图层改写的手势带圆点">
 </p>
 
 ## 为什么做它
@@ -70,6 +69,10 @@ Vibe Remote 的不同在于，它只为 Claude 做，并且把 Claude 这一侧�
 - **麦克风一键切换**：长按 TV 键或按 `⌃⌥M`，在遥控器和 Mac 自带麦克风之间切换系统默认输入。
 - **超过 60 秒接着说**：遥控器固件每段语音最长 60 秒。到点后屏幕会提示，再按一下语音键就能接着录。
 - **菜单栏看电量**：菜单里显示遥控器电量，电量低时标红。
+
+<p align="center">
+  <img src="docs/images/home.png" width="80%" alt="主页：连接状态、遥控器电量、麦克风切换、按住说话">
+</p>
 
 ## 支持的设备
 
