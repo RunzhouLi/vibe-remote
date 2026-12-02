@@ -13,6 +13,8 @@ final class ShortcutSession {
     let app: String
     let appName: String
     let request: String
+    /// The remote's voice key, where one focus side may be hardware Fn.
+    let voiceKey: Bool
     let started: Date
     private(set) var lastActivity: Date
     /// What validation checks against: the latest read of the app.
@@ -24,10 +26,11 @@ final class ShortcutSession {
     private var openCall: String?
     private var refreshedSnapshot: [AXNode]?
 
-    init(app: String, appName: String, request: String, snapshot: [AXNode], now: Date) {
+    init(app: String, appName: String, request: String, snapshot: [AXNode], now: Date, voiceKey: Bool = false) {
         self.app = app
         self.appName = appName
         self.request = request
+        self.voiceKey = voiceKey
         self.snapshot = snapshot
         firstSnapshot = snapshot
         started = now
@@ -50,7 +53,7 @@ final class ShortcutSession {
     var messages: [ChatMessage] {
         [
             ChatMessage(role: "system", content: Self.systemPrompt),
-            ChatMessage(role: "user", content: "目标应用：\(appName)（\(app)）\n需求：\(request)\n\n" + Self.describe(firstSnapshot)),
+            ChatMessage(role: "user", content: "目标应用：\(appName)（\(app)）\n需求：\(request)\n\n" + (voiceKey ? Self.voiceKeyNote : "") + Self.describe(firstSnapshot)),
         ] + turns
     }
 
@@ -93,6 +96,15 @@ final class ShortcutSession {
             + "除可操作元素外，还列出了输入框外层有名字的容器；「焦点」表示读取时键盘焦点在这个元素上或在它里面："
         return ([header] + rows).joined(separator: "\n")
     }
+
+    /// Only the voice key can hold hardware Fn, so only its sessions hear of it.
+    static let voiceKeyNote = """
+    这个捷径绑定在遥控器的语音键上，用户会按住它说话。语音键还有一个步骤：
+    - pressToTalk：按住语音键期间保持硬件 Fn，交给 Chatterfly 这类按住 Fn 听写的工具，松开即结束。需求里说「用 Fn」「按住说话」「Fn 听写」时用它，不要用菜单里的开始听写代替。
+    pressToTalk 只能这样用：整个配方只有一个 ifExists，match 带 "focused": true，pressToTalk 是其中一支唯一的一步；另一支写普通步骤。应用会跟着焦点提前把语音键切成 Fn，所以「试一次」不会执行这一步。
+
+
+    """
 
     static let systemPrompt = """
     你为 macOS 应用编写无障碍捷径配方。配方只通过调用 save_recipe 工具输出；用户只是提问、没有要你改配方时，直接用文字回答。
@@ -138,7 +150,7 @@ final class ShortcutSession {
             "type": "object",
             "required": ["type"],
             "properties": [
-                "type": ["type": "string", "enum": ["press", "keys", "waitFor", "ifExists", "repeat", "selectMenuItem", "focus", "scrollTo", "activateApp", "typeText"]],
+                "type": ["type": "string", "enum": ["press", "keys", "waitFor", "ifExists", "repeat", "selectMenuItem", "focus", "scrollTo", "activateApp", "typeText", "pressToTalk"]],
                 "match": match,
                 "chord": ["type": "string"],
                 "timeoutMs": ["type": "integer", "maximum": Recipe.maxWaitMs],

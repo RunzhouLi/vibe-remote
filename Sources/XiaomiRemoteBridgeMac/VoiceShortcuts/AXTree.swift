@@ -28,6 +28,23 @@ enum AXTree {
         AXNode.forModel(live.nodes)
     }
 
+    /// The focused element of `bundleID` and its ancestors, as nodes for
+    /// `FocusTalk`. Reads about twenty elements, not the whole window.
+    static func focusChain(app bundleID: String) -> [AXNode] {
+        guard let root = root(bundleID) else { return [] }
+        return focusChain(root).enumerated().map { index, element in
+            AXNode(
+                role: string(element, kAXRoleAttribute) ?? "?",
+                subrole: string(element, kAXSubroleAttribute),
+                title: string(element, kAXTitleAttribute) ?? "",
+                description: string(element, kAXDescriptionAttribute) ?? "",
+                identifier: string(element, kAXIdentifierAttribute),
+                path: "focus.\(index)",
+                focused: true
+            )
+        }
+    }
+
     /// The path `recipe` would take on the screen as it is now, without doing
     /// anything, and the frames of the elements it would act on.
     static func precheck(_ recipe: Recipe) -> (lines: [PlanLine], frames: [CGRect]) {
@@ -243,4 +260,48 @@ enum ElementHighlight {
 extension Notification.Name {
     /// Posted with a message when a saved shortcut cannot finish.
     static let voiceShortcutFailed = Notification.Name("VoiceShortcutFailed")
+}
+
+/// Calls `onChange` when keyboard focus moves inside one app, so the voice key's
+/// Fn mapping can follow a `FocusTalk` recipe before the key goes down.
+final class FocusWatcher {
+    private let onChange: () -> Void
+    private var observer: AXObserver?
+    private(set) var pid: pid_t = 0
+
+    init(onChange: @escaping () -> Void) {
+        self.onChange = onChange
+    }
+
+    /// Watches `app`, or nothing when `nil`. Watching the same app again is free.
+    func watch(_ app: NSRunningApplication?) {
+        let next = app?.processIdentifier ?? 0
+        guard next != pid else { return }
+        stop()
+        guard let app else { return }
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, refcon in
+            guard let refcon else { return }
+            Unmanaged<FocusWatcher>.fromOpaque(refcon).takeUnretainedValue().onChange()
+        }
+        guard AXObserverCreate(app.processIdentifier, callback, &created) == .success, let created else { return }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        // Electron posts focus changes only once its accessibility tree is on.
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard AXObserverAddNotification(created, root, kAXFocusedUIElementChangedNotification as CFString, refcon) == .success else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
+        observer = created
+        pid = next
+    }
+
+    func stop() {
+        observer.map { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource($0), .defaultMode) }
+        observer = nil
+        pid = 0
+    }
+
+    deinit {
+        stop()
+    }
 }

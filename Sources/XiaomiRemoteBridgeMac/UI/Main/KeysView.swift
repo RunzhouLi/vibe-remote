@@ -53,6 +53,7 @@ struct KeysView: View {
                         app: composing.app,
                         appName: AppIdentity(bundleID: composing.app).name,
                         gesture: composing.trigger.displayName,
+                        voiceKey: composing.trigger == .tap(.microphone),
                         settings: settings,
                         editing: composing.editing
                     ),
