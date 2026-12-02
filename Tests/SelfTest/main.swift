@@ -755,6 +755,28 @@ do {
         "saved layers gain the Claude actions once, never over a user binding and never again after a removal"
     )
 }
+do {
+    let suiteName = "XiaomiRemoteBridgeMacSelfTest.retiredTaps.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let retired = ButtonBindingLayers.retiredTapDefaults
+    let saved = ButtonBindingLayers(
+        global: [.tap(.menu): retired[.tap(.menu)]!, .tap(.tv): .preset(.playPause)],
+        appOverrides: [:]
+    )
+    defaults.set(try! JSONEncoder().encode(saved), forKey: "keyTriggerLayers")
+    let cleared = AppSettings(defaults: defaults)
+    let firstLoad = cleared.bindingLayers.global
+    cleared.setBinding(retired[.tap(.menu)]!, for: .tap(.menu), app: nil)
+    let global = AppSettings(defaults: defaults).bindingLayers.global
+    check(
+        firstLoad[.tap(.menu)] == .preset(.disabled) && firstLoad[.tap(.tv)] == .preset(.playPause) &&
+            global[.tap(.menu)] == retired[.tap(.menu)] &&
+            AppSettings(defaults: UserDefaults(suiteName: suiteName + ".fresh")!).bindingLayers.global[.tap(.menu)] == .preset(.disabled),
+        "saved taps still on ⇧Tab or ⌃O are switched off once, a changed tap is kept, and a re-chosen one survives later launches"
+    )
+    UserDefaults().removePersistentDomain(forName: suiteName + ".fresh")
+}
 check(
     KeyTrigger(storageKey: "hold:power") == nil && KeyTrigger(storageKey: "hold:microphone") == nil &&
         KeyTrigger(storageKey: "hold:ok") == .hold(.ok),
@@ -956,8 +978,8 @@ check(
         .tap(.volumeUp): .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
         .tap(.home): .preset(.appSwitcher),
         .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
-        .tap(.menu): .shortcut(KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .shift)),
-        .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
+        .tap(.menu): .preset(.disabled),
+        .tap(.tv): .preset(.disabled),
         .hold(.tv): .preset(.toggleMicrophone),
     ] && ButtonBindingLayers.defaults.appOverrides == [
         "com.anthropic.claudefordesktop": [
@@ -969,7 +991,7 @@ check(
             .hold(.back): .preset(.claudeNewSessionInFolder),
         ],
     ],
-    "default global layer, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat, recent sessions and new session in a folder"
+    "default global layer leaves Menu and TV taps off, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat, recent sessions and new session in a folder"
 )
 let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
 let defaultLayers = ButtonBindingLayers.defaults

@@ -69,6 +69,7 @@ final class AppSettings: ObservableObject {
         static let voiceContinuationGrace = "voiceContinuationGrace"
         // Bumped when the Claude layer gains defaults; v2 moved side chat off Power.
         static let claudeActionsSeeded = "claudeActionsSeeded3"
+        static let retiredTapDefaultsCleared = "retiredTapDefaultsCleared"
     }
 
     private let defaults: UserDefaults
@@ -195,6 +196,15 @@ final class AppSettings: ObservableObject {
                 .merge(ButtonBindingLayers.claudeLayer) { kept, _ in kept }
             defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
             defaults.set(true, forKey: Keys.claudeActionsSeeded)
+        }
+        // A tap still on a retired default is switched off once; one the user
+        // changed is left alone.
+        if !defaults.bool(forKey: Keys.retiredTapDefaultsCleared) {
+            ButtonBindingLayers.retiredTapDefaults
+                .filter { bindingLayers.global[$0.key] == $0.value }
+                .forEach { bindingLayers.global[$0.key] = .preset(.disabled) }
+            defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
+            defaults.set(true, forKey: Keys.retiredTapDefaultsCleared)
         }
     }
 
