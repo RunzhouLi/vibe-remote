@@ -108,6 +108,17 @@ enum KeyboardInjector {
         case let .preset(action): return send(action)
         case let .shortcut(chord): return send(chord, edge: nil)
         case .hardwareFn: return true
+        case let .recipe(recipe):
+            // Steps wait for the app to redraw, so they never run on the caller's thread.
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcomes = AXTree.run(recipe)
+                guard let failed = outcomes.last, !failed.isOK else { return }
+                NotificationCenter.default.post(
+                    name: .voiceShortcutFailed,
+                    object: "捷径「\(recipe.name)」第 \(outcomes.count) 步没完成，到按键页重新调试"
+                )
+            }
+            return true
         }
     }
 

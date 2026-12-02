@@ -52,6 +52,10 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             case .ended: self?.hud.hide()
             }
         }
+        NotificationCenter.default.publisher(for: .voiceShortcutFailed)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in (note.object as? String).map { self?.hud.show($0, seconds: 3) } }
+            .store(in: &subscriptions)
         configureStatusItem()
         observeModel()
         model.reconcileLaunchAtLogin()

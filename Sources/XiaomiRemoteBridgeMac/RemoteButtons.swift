@@ -198,9 +198,11 @@ enum ButtonBinding: Codable, Equatable {
     case preset(ButtonAction)
     case shortcut(KeyChord)
     case hardwareFn
+    /// A shortcut generated from what the user said; see docs/VOICE_SHORTCUTS.md.
+    case recipe(Recipe)
 
-    private enum CodingKeys: String, CodingKey { case type, action, chord }
-    private enum Kind: String, Codable { case preset, shortcut, hardwareFn }
+    private enum CodingKeys: String, CodingKey { case type, action, chord, recipe }
+    private enum Kind: String, Codable { case preset, shortcut, hardwareFn, recipe }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -211,6 +213,8 @@ enum ButtonBinding: Codable, Equatable {
             self = .shortcut(try container.decode(KeyChord.self, forKey: .chord))
         case .hardwareFn:
             self = .hardwareFn
+        case .recipe:
+            self = .recipe(try container.decode(Recipe.self, forKey: .recipe))
         }
     }
 
@@ -225,6 +229,9 @@ enum ButtonBinding: Codable, Equatable {
             try container.encode(chord, forKey: .chord)
         case .hardwareFn:
             try container.encode(Kind.hardwareFn, forKey: .type)
+        case let .recipe(recipe):
+            try container.encode(Kind.recipe, forKey: .type)
+            try container.encode(recipe, forKey: .recipe)
         }
     }
 
@@ -233,6 +240,7 @@ enum ButtonBinding: Codable, Equatable {
         case let .preset(action): return action.displayName
         case let .shortcut(chord): return chord.displayName
         case .hardwareFn: return "按住说话"
+        case let .recipe(recipe): return recipe.name
         }
     }
 

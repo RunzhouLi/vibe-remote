@@ -2083,6 +2083,146 @@ check(
     "voice output: a player on a stopped engine is never started"
 )
 
+// MARK: Voice shortcuts
+
+do {
+    check(
+        KeyNames.chord("cmd+shift+i") == KeyChord(keyCode: 34, keyLabel: "I", modifiers: [.command, .shift]) &&
+            KeyNames.chord("ctrl + Tab") == KeyChord(keyCode: 48, keyLabel: "Tab", modifiers: .control) &&
+            KeyNames.chord("cmd+;") == KeyChord(keyCode: 41, keyLabel: ";", modifiers: .command) &&
+            KeyNames.chord("hyper+x") == nil && KeyNames.chord("cmd+") == nil && KeyNames.chord("cmd+banana") == nil,
+        "voice shortcuts: chords parse to ANSI key codes, and unknown keys or modifiers are refused"
+    )
+    check(
+        [ "cmd+q", "cmd+w", "cmd+shift+w", "cmd+delete", "cmd+option+esc" ].allSatisfy { KeyNames.chord($0).map(KeyNames.isForbidden) == true } &&
+            [ "cmd+n", "q", "cmd+shift+i", "esc", "option+esc" ].allSatisfy { KeyNames.chord($0).map(KeyNames.isForbidden) == false },
+        "voice shortcuts: quit, close, delete and force-quit chords are forbidden; ordinary ones are not"
+    )
+
+    let folder = AXNode(role: "AXPopUpButton", title: "文件夹：~/<path>", path: "0.2.4.1")
+    let model = AXNode(role: "AXPopUpButton", title: "Model: Opus", path: "0.2.4.2")
+    let send = AXNode(role: "AXButton", description: "Send", path: "0.2.5")
+    let snapshot = [folder, model, send]
+    check(
+        ElementMatch(role: "AXPopUpButton", titleContains: ["Folder:", "文件夹："]).matches(folder) &&
+            !ElementMatch(role: "AXButton", titleContains: ["Folder:"]).matches(folder) &&
+            ElementMatch(role: "AXButton", descriptionContains: ["send"]).matches(send) &&
+            ElementMatch(role: "AXPopUpButton").matches(model),
+        "voice shortcuts: a match needs the role, any one title fragment, case-insensitively"
+    )
+
+    func parse(_ json: String) -> Result<Recipe, RecipeErrors> {
+        Recipe.parse(arguments: Data(json.utf8), app: "com.example", request: "r", model: "m", snapshot: snapshot)
+    }
+    let good = parse(#"{"name":"打开目录菜单","steps":[{"type":"press","match":{"role":"AXPopUpButton","titleContains":["Folder:","文件夹："]}}]}"#)
+    let later = parse(#"{"name":"新会话","steps":[{"type":"keys","chord":"cmd+n"},{"type":"waitFor","match":{"role":"AXSheet"},"timeoutMs":99999},{"type":"press","match":{"role":"AXButton","titleContains":["OK"]}}]}"#)
+    check(
+        (try? good.get())?.steps == [.press(ElementMatch(role: "AXPopUpButton", titleContains: ["Folder:", "文件夹："]))] &&
+            (try? later.get())?.steps == [
+                .keys(KeyChord(keyCode: 45, keyLabel: "N", modifiers: .command)),
+                .waitFor(ElementMatch(role: "AXSheet"), timeoutMs: 3000),
+                .press(ElementMatch(role: "AXButton", titleContains: ["OK"])),
+            ],
+        "voice shortcuts: a valid recipe parses; later steps may point at elements not on screen yet; waits are capped"
+    )
+    func errors(_ json: String) -> [String] {
+        guard case let .failure(errors) = parse(json) else { return [] }
+        return errors.messages
+    }
+    let steps9 = Array(repeating: #"{"type":"keys","chord":"cmd+n"}"#, count: 9).joined(separator: ",")
+    check(
+        errors(#"{"name":"x","steps":[{"type":"press","match":{"role":"AXPopUpButton"}}]}"#).contains { $0.contains("命中 2 个") } &&
+            errors(#"{"name":"x","steps":[{"type":"press","match":{"role":"AXTable"}}]}"#).contains { $0.contains("第 1 步") && $0.contains("找不到") } &&
+            errors(#"{"name":"x","steps":[{"type":"shell","match":{"role":"AXButton"}}]}"#).contains { $0.contains("不支持") } &&
+            errors(#"{"name":"x","steps":[{"type":"keys","chord":"cmd+q"}]}"#).contains { $0.contains("不允许") } &&
+            errors(#"{"name":"x","steps":[\#(steps9)]}"#).contains { $0.contains("1 到 8 步") } &&
+            errors(#"{"name":" ","steps":[{"type":"press"}]}"#).count == 2 &&
+            errors("not json").count == 1,
+        "voice shortcuts: ambiguous or missing first targets, unknown steps, forbidden chords, long recipes and bad JSON are rejected with reasons"
+    )
+
+    let masked = AXNode(
+        role: "AXButton",
+        title: "Folder: /Users/someone/Developer/app, mail a.b@example.com #1234567 " + String(repeating: "x", count: 90),
+        path: "0"
+    ).forModel.title
+    check(
+        masked.hasPrefix("Folder: ~/<path>, mail <email> #<number>") && masked.count == 81,
+        "voice shortcuts: titles sent to the model hide paths, mail addresses and long numbers, and are cut to 80 characters"
+    )
+    check(
+        StepOutcome.report(
+            [.press(ElementMatch(role: "AXPopUpButton")), .keys(KeyChord(keyCode: 45, keyLabel: "N", modifiers: .command))],
+            [.ambiguous([folder, model]), .willSend],
+            ran: false
+        ).contains("找到 2 个匹配（AXPopUpButton「文件夹：~/<path>」、AXPopUpButton「Model: Opus」）"),
+        "voice shortcuts: a pre-check report names the ambiguous elements for the next turn"
+    )
+
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let session = ShortcutSession(app: "com.example", appName: "Example", request: "打开目录菜单", snapshot: snapshot, now: t0)
+    session.touch(at: t0 + 29 * 60)
+    let idle = !session.isExpired(at: t0 + 58 * 60) && session.isExpired(at: t0 + 59 * 60) &&
+        session.needsWarning(at: t0 + 58 * 60 + 30) && !session.needsWarning(at: t0 + 50 * 60)
+    stride(from: 0, through: 130, by: 20).forEach { session.touch(at: t0 + Double($0) * 60) }
+    check(
+        idle && session.isExpired(at: t0 + 120 * 60) && !session.isExpired(at: t0 + 119 * 60),
+        "voice shortcuts: a session expires after 30 idle minutes, and renewing never keeps it past 2 hours"
+    )
+    let prefix = session.messages
+    let call = ToolCall(id: "call_1", function: .init(name: "save_recipe", arguments: "{}"))
+    session.recordAnswer(call, recipe: try? good.get())
+    session.refresh([send], at: t0)
+    session.recordFeedback(results: "预检结果", said: "点模型菜单", at: t0)
+    let turns = Array(session.messages.dropFirst(2))
+    check(
+        Array(session.messages.prefix(2)) == prefix && prefix.count == 2 &&
+            turns.map(\.role) == ["assistant", "tool", "user"] &&
+            turns[1].toolCallId == "call_1" && turns[1].content == "预检结果" &&
+            turns[2].content?.hasPrefix("界面已更新") == true && turns[2].content?.hasSuffix("点模型菜单") == true &&
+            session.snapshot == [send] && session.versions.count == 1,
+        "voice shortcuts: turns keep a fixed prefix, answer each tool call, and report a refreshed UI in the next user turn"
+    )
+    let encoded = String(decoding: (try? ModelProvider.encoder.encode(turns)) ?? Data(), as: UTF8.self)
+    check(
+        encoded.contains(#""tool_call_id":"call_1""#) && encoded.contains(#""tool_calls":["#) && !encoded.contains("toolCallId"),
+        "voice shortcuts: messages encode with the OpenAI field names"
+    )
+
+    let models = try? ModelProvider.decoder.decode([ModelInfo].self, from: Data(#"""
+    [{"id":"a","display_name":"A","tool_call":true},{"id":"b","tool_call":false},
+     {"id":"c","supported_parameters":["tools"]},{"id":"d","supported_parameters":["temperature"]},{"id":"e"}]
+    """#.utf8))
+    check(
+        models?.filter(\.canCallTools).map(\.id) == ["a", "c", "e"] && models?.first?.name == "A",
+        "voice shortcuts: models that say they cannot call tools are hidden; servers that do not say are trusted"
+    )
+    check(
+        ModelEndpoint(base: "http://127.0.0.1:3425/v1/", apiKey: "")?.baseURL.absoluteString == "http://127.0.0.1:3425" &&
+            ModelEndpoint(base: "https://api.example.com/v1", apiKey: "k")?.apiKey == "k" &&
+            ModelEndpoint(base: "http://127.0.0.1:3425", apiKey: "")?.apiKey == nil &&
+            ModelEndpoint(base: "ftp://x", apiKey: nil) == nil,
+        "voice shortcuts: endpoints accept a base with or without /v1, and an empty key means none"
+    )
+    let magpieDir = FileManager.default.temporaryDirectory.appendingPathComponent("magpie-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: magpieDir, withIntermediateDirectories: true)
+    try? Data(#"{"addr":"127.0.0.1:3425","pid":1}"#.utf8).write(to: magpieDir.appendingPathComponent("gateway.json"))
+    check(
+        ModelProvider.magpie(configDirectory: magpieDir)?.baseURL.absoluteString == "http://127.0.0.1:3425" &&
+            ModelProvider.magpie(configDirectory: magpieDir)?.isMagpie == true &&
+            ModelProvider.magpie(configDirectory: magpieDir.appendingPathComponent("none")) == nil,
+        "voice shortcuts: Magpie is found from the address in its gateway.json, and absent without it"
+    )
+    try? FileManager.default.removeItem(at: magpieDir)
+
+    let binding = ButtonBinding.recipe(try! good.get())
+    check(
+        (try? JSONDecoder().decode(ButtonBinding.self, from: JSONEncoder().encode(binding))) == binding &&
+            binding.displayName == "打开目录菜单",
+        "voice shortcuts: a recipe binding survives a save and shows the recipe's name"
+    )
+}
+
 print("RESULT passed=\(passed) failed=\(failed)")
 if failed > 0 {
     exit(1)
