@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Every key's gestures at once, around the remote, with a line from each card
-/// to its key. A narrow window drops the lines and lists the cards beside a
-/// smaller remote.
+/// Every key's gestures at once, around the remote; the card under the pointer
+/// is linked to its key by a line. A narrow window drops the line and lists the
+/// cards beside a smaller remote.
 struct KeysView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
@@ -181,39 +181,33 @@ struct KeysView: View {
         }
     }
 
-    /// A curve from each card's inner edge to its key on the photo; the lit key's is in accent.
+    /// A curve from the card under the pointer to its key on the photo. Only that
+    /// one is drawn: thirteen at once read as a tangle.
+    @ViewBuilder
     private func connectors(_ anchors: [KeyAnchor: Anchor<CGRect>], in proxy: GeometryProxy) -> some View {
-        let photo = anchors[.photo].map { proxy[$0] } ?? .zero
-        let variant = settings.xiaomiRemoteVariant
-        let lines = anchors.compactMap { id, anchor -> (RemoteButton, CGPoint, CGPoint)? in
-            guard case let .card(button) = id else { return nil }
-            let card = proxy[anchor]
-            let spot = RemotePhoto.frame(of: button, variant: variant)
+        if let button = hovered, let card = anchors[.card(button)].map({ proxy[$0] }),
+           let photo = anchors[.photo].map({ proxy[$0] }) {
+            let spot = RemotePhoto.frame(of: button, variant: settings.xiaomiRemoteVariant)
             let end = CGPoint(
                 x: photo.minX + spot.midX * photo.width,
                 y: photo.minY + spot.midY * photo.width / RemotePhoto.aspect
             )
             let start = CGPoint(x: card.midX < photo.midX ? card.maxX : card.minX, y: card.midY)
-            return (button, start, end)
-        }
-        let lit = hovered ?? selected
-        return ZStack {
-            ForEach(lines, id: \.0) { line in
-                let isLit = line.0 == lit
+            let bend = (end.x - start.x) * 0.55
+            ZStack {
                 Path { path in
-                    let bend = (line.2.x - line.1.x) * 0.55
-                    path.move(to: line.1)
+                    path.move(to: start)
                     path.addCurve(
-                        to: line.2,
-                        control1: CGPoint(x: line.1.x + bend, y: line.1.y),
-                        control2: CGPoint(x: line.2.x - bend * 0.4, y: line.2.y)
+                        to: end,
+                        control1: CGPoint(x: start.x + bend, y: start.y),
+                        control2: CGPoint(x: end.x - bend * 0.4, y: end.y)
                     )
                 }
-                .stroke(isLit ? Palette.accent : Palette.muted.opacity(0.4), lineWidth: isLit ? 2 : 1)
+                .stroke(Palette.accent, lineWidth: 2)
                 Circle()
-                    .fill(isLit ? Palette.accent : Palette.muted.opacity(0.6))
-                    .frame(width: 5, height: 5)
-                    .position(line.2)
+                    .fill(Palette.accent)
+                    .frame(width: 6, height: 6)
+                    .position(end)
             }
         }
     }
