@@ -56,8 +56,10 @@ struct AboutView: View {
         .padding(.horizontal, 28)
         .padding(.top, 36)
         .padding(.bottom, 24)
-        .frame(width: 400)
+        // Fill the whole window, so the glass is behind all of it.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(WindowBackdrop().ignoresSafeArea())
+        .noFocusRing()
     }
 
     private func link(_ title: String, _ url: String) -> some View {
