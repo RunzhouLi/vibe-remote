@@ -23,6 +23,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private var statusItem: NSStatusItem?
     private var mainWindowController: NSWindowController?
     private var setupWindowController: NSWindowController?
+    private var aboutWindowController: NSWindowController?
     private var subscriptions = Set<AnyCancellable>()
     private var terminationSignalSources: [DispatchSourceSignal] = []
     private var shownIcon = ""
@@ -58,6 +59,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .sink { [weak self] note in (note.object as? String).map { self?.hud.show($0, seconds: 3) } }
             .store(in: &subscriptions)
         configureStatusItem()
+        installMainMenu()
         updates.start()
         observeModel()
         model.reconcileLaunchAtLogin()
@@ -135,6 +137,50 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         menu.addItem(menuItem("退出", action: #selector(quit)))
         item.menu = menu
         statusItem = item
+    }
+
+    /// The menu bar while a Vibe Remote window is in front. The Edit menu is what
+    /// makes ⌘C, ⌘V and ⌘A work in text fields such as the shortcut composer's.
+    private func installMainMenu() {
+        let appMenu = NSMenu()
+        appMenu.addItem(menuItem("关于 Vibe Remote", action: #selector(showAbout)))
+        appMenu.addItem(updates.makeCheckForUpdatesMenuItem())
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 Vibe Remote", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 Vibe Remote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        let main = NSMenu()
+        for submenu in [appMenu, editMenu, windowMenu] {
+            main.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
+        }
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func showAbout() {
+        if aboutWindowController == nil {
+            aboutWindowController = makeWindowController(AboutView(), size: NSSize(width: 400, height: 560), resizable: false)
+        }
+        aboutWindowController?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        aboutWindowController?.window?.makeKeyAndOrderFront(nil)
     }
 
     private func menuItem(_ title: String, action: Selector) -> NSMenuItem {
@@ -391,6 +437,10 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentViewController = hostingController
+        // Taking the controller's view resizes the window to it, and with sizing
+        // options off that view starts at zero: a window with no saved frame
+        // would open 0×0. Saved frames (the main window's) still win later.
+        window.setContentSize(size)
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.center()
@@ -407,6 +457,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         closingWindow.contentViewController = nil
         if closingWindow === mainWindowController?.window { mainWindowController = nil }
         if closingWindow === setupWindowController?.window { setupWindowController = nil }
+        if closingWindow === aboutWindowController?.window { aboutWindowController = nil }
     }
 
     @objc private func quit() {
