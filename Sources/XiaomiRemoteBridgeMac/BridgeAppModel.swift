@@ -43,6 +43,8 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// the single app input to binding resolution.
     private var frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     private var frontmostAppObserver: NSObjectProtocol?
+    /// Follows focus in the frontmost app while its voice key is a `FocusTalk` recipe.
+    private lazy var focusWatcher = FocusWatcher { [weak self] in self?.reconcileVoiceBinding() }
     /// A remote gesture asked to switch the microphone; the app delegate answers
     /// it like the ⌃⌥M hotkey, with sound and HUD.
     var onToggleMicrophone: (() -> Void)?
@@ -229,6 +231,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             self.frontmostBundleID = app?.bundleIdentifier
             self.reconcileVoiceBinding()
         }
+        syncFocusWatcher()
         bluetoothBridge.start()
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -252,6 +255,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         bluetoothBridge.stop()
         updateVoiceFunctionKeyState(streaming: false)
         hidMonitor.stop()
+        focusWatcher.stop()
         resetRemoteAudioDiagnostics()
         audioOutput.stop()
         voiceFunctionMapper.restore()
@@ -839,20 +843,36 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         return reconciled
     }
 
-    private var desiredVoiceBinding: ButtonBinding {
+    private var configuredVoiceBinding: ButtonBinding {
         settings.binding(for: .tap(.microphone), app: frontmostBundleID) ?? .preset(.disabled)
+    }
+
+    /// The configured binding, except that a `FocusTalk` recipe is hardware Fn
+    /// while focus sits on its Fn side.
+    private var desiredVoiceBinding: ButtonBinding {
+        let binding = configuredVoiceBinding
+        guard let talk = binding.recipe.flatMap({ FocusTalk($0.steps) }), let app = frontmostBundleID else { return binding }
+        return talk.holdsFn(focusChain: AXTree.focusChain(app: app)) ? .hardwareFn : binding
+    }
+
+    private func syncFocusWatcher() {
+        let follows = configuredVoiceBinding.recipe.flatMap { FocusTalk($0.steps) } != nil
+        focusWatcher.watch(follows ? NSWorkspace.shared.frontmostApplication : nil)
     }
 
     /// Brings the device-level F5 mapping in line with the frontmost app's
     /// microphone binding. While the key is held or a stream runs this does
     /// nothing; key-up and stream-stop call it again.
     private func reconcileVoiceBinding() {
-        guard desiredVoiceBinding != appliedVoiceBinding,
+        syncFocusWatcher()
+        let desired = desiredVoiceBinding
+        guard desired != appliedVoiceBinding,
               VoiceBindingChangeGate.canChange(
                   isStreaming: isStreaming,
                   physicalKeyDown: remoteVoiceKeyIsDown
               )
         else { return }
+        AppLogger.shared.write("VOICE BINDING follow=\(desired.displayName)")
         applyVoiceFunctionMapping()
     }
 

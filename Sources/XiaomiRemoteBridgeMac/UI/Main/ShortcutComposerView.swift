@@ -18,6 +18,7 @@ final class ShortcutComposer: ObservableObject {
     let app: String
     let appName: String
     let gesture: String
+    let voiceKey: Bool
     private let settings: AppSettings
 
     @Published var draft: String
@@ -37,10 +38,11 @@ final class ShortcutComposer: ObservableObject {
     private var session: ShortcutSession?
     private var latestReport = ""
 
-    init(app: String, appName: String, gesture: String, settings: AppSettings, editing: Recipe?) {
+    init(app: String, appName: String, gesture: String, voiceKey: Bool, settings: AppSettings, editing: Recipe?) {
         self.app = app
         self.appName = appName
         self.gesture = gesture
+        self.voiceKey = voiceKey
         self.settings = settings
         draft = editing.map { $0.request.isEmpty ? $0.name : $0.request } ?? ""
         customBase = settings.shortcutEndpoint
@@ -171,7 +173,7 @@ final class ShortcutComposer: ObservableObject {
     }
 
     private func start(said: String, nodes: [AXNode]) async {
-        session = ShortcutSession(app: app, appName: appName, request: said, snapshot: nodes, now: Date())
+        session = ShortcutSession(app: app, appName: appName, request: said, snapshot: nodes, now: Date(), voiceKey: voiceKey)
         entries.append(.said(said))
         draft = ""
         tick()
@@ -213,7 +215,8 @@ final class ShortcutComposer: ObservableObject {
                 app: app,
                 request: session.request,
                 model: model,
-                snapshot: session.snapshot
+                snapshot: session.snapshot,
+                allowsPressToTalk: voiceKey
             )
             switch parsed {
             case let .success(recipe):

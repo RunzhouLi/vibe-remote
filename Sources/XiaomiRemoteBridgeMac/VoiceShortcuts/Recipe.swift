@@ -141,6 +141,10 @@ enum RecipeStep: Equatable {
     case typeText(String, into: ElementMatch)
     /// Hands the remote to a held switcher; only as a shipped recipe's last step.
     case switcher(HeldSwitcher)
+    /// Voice key only: this side of a focus test is hardware Fn while the key is
+    /// held. Fn is mapped before the key goes down, so it never runs as a step;
+    /// see `FocusTalk`.
+    case pressToTalk
 
     var summary: String {
         switch self {
@@ -157,6 +161,7 @@ enum RecipeStep: Equatable {
         case let .typeText(text, match): return "在 \(match.summary) 输入「\(text)」"
         case let .switcher(switcher):
             return "进入切换模式：按住 \(KeyChord(keyCode: switcher.key.keyCode, keyLabel: switcher.key.keyLabel, modifiers: switcher.hold).displayName)"
+        case .pressToTalk: return "按住说话（硬件 Fn）"
         }
     }
 
@@ -173,7 +178,7 @@ enum RecipeStep: Equatable {
     /// waits and checks are free.
     var isAction: Bool {
         switch self {
-        case .waitFor, .ifExists, .repeatSteps, .switcher: return false
+        case .waitFor, .ifExists, .repeatSteps, .switcher, .pressToTalk: return false
         default: return true
         }
     }
@@ -211,7 +216,8 @@ struct Recipe: Equatable, Identifiable {
         app: String,
         request: String,
         model: String,
-        snapshot: [AXNode]
+        snapshot: [AXNode],
+        allowsPressToTalk: Bool = false
     ) -> Result<Recipe, RecipeErrors> {
         struct Draft: Decodable {
             let name: String
@@ -226,6 +232,7 @@ struct Recipe: Equatable, Identifiable {
         }
         var errors = problems(in: draft.steps, shipped: false) + problems(in: draft.steps, against: snapshot)
         if draft.name.trimmingCharacters(in: .whitespaces).isEmpty { errors.insert("name 不能为空", at: 0) }
+        if !allowsPressToTalk && mentionsTalk(draft.steps) { errors.append("pressToTalk 只能用在语音键上") }
         guard errors.isEmpty else { return .failure(RecipeErrors(errors)) }
         let notes = (draft.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return .success(Recipe(app: app, name: draft.name, steps: draft.steps, request: request, model: model, notes: notes))
@@ -240,7 +247,21 @@ struct Recipe: Equatable, Identifiable {
         let worst = worstCaseActions(steps)
         if worst > maxActions { errors.append("最坏情况要执行 \(worst) 个动作，超过上限 \(maxActions)") }
         check(steps, number: "", nesting: 0, inRepeat: false, shipped: shipped, isTop: true, errors: &errors)
+        if mentionsTalk(steps) && FocusTalk(steps) == nil {
+            errors.append("pressToTalk 只能是一个按焦点判断的 ifExists（match 带 \"focused\": true）某一支里唯一的一步，且整个配方只有这一个 ifExists")
+        }
         return errors
+    }
+
+    static func mentionsTalk(_ steps: [RecipeStep]) -> Bool {
+        steps.contains { step in
+            switch step {
+            case .pressToTalk: return true
+            case let .ifExists(_, then, other): return mentionsTalk(then) || mentionsTalk(other)
+            case let .repeatSteps(_, _, body): return mentionsTalk(body)
+            default: return false
+            }
+        }
     }
 
     /// The first step must point at one element on screen now, and no target may
@@ -409,6 +430,7 @@ extension RecipeStep: Codable {
         case "scrollTo": self = .scrollTo(try c.decode(ElementMatch.self, forKey: .match))
         case "activateApp": self = .activateApp(try c.decode(String.self, forKey: .bundleId))
         case "typeText": self = .typeText(try c.decode(String.self, forKey: .text), into: try c.decode(ElementMatch.self, forKey: .into))
+        case "pressToTalk": self = .pressToTalk
         case "switcher":
             let hold = try chord(.hold)
             guard hold.keyCode == KeyNames.modifierOnly, [.command, .control, .option, .shift].contains(hold.modifiers) else {
@@ -425,7 +447,7 @@ extension RecipeStep: Codable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: c,
-                debugDescription: "类型 \(type) 不支持，只能是 press、keys、waitFor、ifExists、repeat、selectMenuItem、focus、scrollTo、activateApp、typeText"
+                debugDescription: "类型 \(type) 不支持，只能是 press、keys、waitFor、ifExists、repeat、selectMenuItem、focus、scrollTo、activateApp、typeText、pressToTalk"
             )
         }
     }
@@ -478,7 +500,35 @@ extension RecipeStep: Codable {
             try c.encode(KeyNames.text(KeyChord(keyCode: KeyNames.modifierOnly, keyLabel: "", modifiers: switcher.hold)), forKey: .hold)
             try c.encode(KeyNames.text(switcher.key), forKey: .key)
             try c.encode(switcher.layout.rawValue, forKey: .layout)
+        case .pressToTalk:
+            try c.encode("pressToTalk", forKey: .type)
         }
+    }
+}
+
+/// A voice-key recipe of one focus test whose one side is `pressToTalk`. Hardware
+/// Fn has to be mapped before the key goes down, so the app watches focus and
+/// maps Fn while `holdsFn` says so; the recipe runs only on the other side.
+struct FocusTalk: Equatable {
+    let match: ElementMatch
+    /// Whether Fn is the side where focus is inside `match`.
+    let whenInside: Bool
+
+    init?(_ steps: [RecipeStep]) {
+        guard steps.count == 1, case let .ifExists(match, then, other) = steps[0], match.focused == true else { return nil }
+        if then == [.pressToTalk], !Recipe.mentionsTalk(other) {
+            whenInside = true
+        } else if other == [.pressToTalk], !Recipe.mentionsTalk(then) {
+            whenInside = false
+        } else {
+            return nil
+        }
+        self.match = match
+    }
+
+    /// `chain` is the focused element and its ancestors, all marked focused.
+    func holdsFn(focusChain chain: [AXNode]) -> Bool {
+        chain.contains(where: match.matches) == whenInside
     }
 }
 
@@ -631,6 +681,8 @@ enum RecipePlanner {
                 changed = true
             case .switcher:
                 add("在遥控器上进入切换模式，「试一次」不执行这一步", .pending)
+            case .pressToTalk:
+                add("焦点在这一边时，语音键提前切成硬件 Fn，按住即说话；「试一次」不执行这一步", .pending)
             default:
                 guard let match = step.target else { continue }
                 let hits = nodes.indices.filter { match.matches(nodes[$0]) }
@@ -780,6 +832,8 @@ final class RecipeRunner {
         case let .switcher(switcher):
             run.handOff = switcher
             return "交给遥控器"
+        case .pressToTalk:
+            return "由语音键的硬件 Fn 处理，这里不执行"
         }
     }
 }

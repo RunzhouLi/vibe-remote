@@ -2428,6 +2428,42 @@ do {
             ShortcutSession.systemPrompt.contains("focused") && ShortcutSession.systemPrompt.contains("notes"),
         "recipes: notes say what a recipe leaves out without being saved, and a text answer is kept as a turn of its own"
     )
+
+    // Voice key: the side chat holds hardware Fn, the main chat sends ⌘D.
+    let talkJSON = #"[{"type":"ifExists","match":{"role":"AXGroup","descriptionContains":["侧边"],"focused":true},"then":[{"type":"pressToTalk"}],"else":[{"type":"keys","chord":"cmd+d"}]}]"#
+    let talkSteps = steps(talkJSON)
+    let talk = FocusTalk(talkSteps)
+    let sideChain = inSide.filter(\.focused)
+    let mainChain = inMain.filter(\.focused)
+    let flipped = FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","descriptionContains":["主对话"],"focused":true},"then":[{"type":"keys","chord":"cmd+d"}],"else":[{"type":"pressToTalk"}]}]"#))
+    check(
+        talkSteps.count == 1 && (try? JSONDecoder().decode([RecipeStep].self, from: JSONEncoder().encode(talkSteps))) == talkSteps &&
+            talk?.holdsFn(focusChain: sideChain) == true && talk?.holdsFn(focusChain: mainChain) == false &&
+            talk?.holdsFn(focusChain: []) == false &&
+            flipped?.holdsFn(focusChain: sideChain) == true && flipped?.holdsFn(focusChain: mainChain) == false &&
+            Recipe.problems(in: talkSteps, shipped: false).isEmpty,
+        "recipes: a voice-key focus test maps hardware Fn on its pressToTalk side and the recipe on the other"
+    )
+    check(
+        problems(#"[{"type":"pressToTalk"}]"#).contains { $0.contains("pressToTalk 只能") } &&
+            problems(#"[{"type":"ifExists","match":{"role":"AXGroup"},"then":[{"type":"pressToTalk"}],"else":[]}]"#).contains { $0.contains("pressToTalk 只能") } &&
+            problems(#"[{"type":"ifExists","match":{"role":"AXGroup","focused":true},"then":[{"type":"pressToTalk"},{"type":"keys","chord":"a"}],"else":[]}]"#).contains { $0.contains("pressToTalk 只能") } &&
+            problems(#"[{"type":"keys","chord":"a"},\#(talkJSON.dropFirst().dropLast())]"#).contains { $0.contains("pressToTalk 只能") } &&
+            problems(#"[{"type":"repeat","max":2,"steps":[{"type":"pressToTalk"}]}]"#).contains { $0.contains("pressToTalk 只能") } &&
+            errors(#"{"name":"x","steps":\#(talkJSON)}"#).contains("pressToTalk 只能用在语音键上") &&
+            (try? Recipe.parse(arguments: Data(#"{"name":"x","steps":\#(talkJSON)}"#.utf8), app: "a", request: "r", model: "m", snapshot: inSide, allowsPressToTalk: true).get()) != nil,
+        "recipes: pressToTalk is only one side of a lone focus test, and only on the voice key"
+    )
+    let talkDriver = ScriptedDriver(inSide)
+    let talkRun = RecipeRunner(driver: talkDriver, recipe: Recipe(app: "a", name: "听写", steps: talkSteps), shipped: false).execute()
+    let talkPlan = RecipePlanner.plan(talkSteps, on: inSide)
+    let voiceChat = ShortcutSession(app: "a", appName: "A", request: "r", snapshot: inSide, now: t0, voiceKey: true)
+    check(
+        talkRun.succeeded && talkDriver.log.isEmpty && talkRun.lines.last?.contains("由语音键的硬件 Fn 处理") == true &&
+            talkPlan.count == 3 && talkPlan[1].status == .pending && talkPlan[1].text.contains("硬件 Fn") &&
+            voiceChat.messages[1].content?.contains("pressToTalk") == true && chat.messages[1].content?.contains("pressToTalk") == false,
+        "recipes: a trial run skips the Fn side, the pre-check explains it, and only voice-key sessions are told about it"
+    )
 }
 
 print("RESULT passed=\(passed) failed=\(failed)")
