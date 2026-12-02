@@ -18,7 +18,7 @@ struct HoldButton: View {
             .background(
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        Palette.broken.opacity(0.08)
+                        Palette.broken.opacity(0.12)
                         Palette.broken.opacity(0.22)
                             .frame(width: geometry.size.width * progress)
                     }

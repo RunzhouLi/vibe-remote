@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// One big status card with at most one fix, then the microphone switch.
+/// One big status card with at most one fix, then the remote's battery and
+/// the microphone switch, then how to talk once everything works.
 struct HomeView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
@@ -13,12 +14,23 @@ struct HomeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             remoteCard
-            if model.snapshot.voiceChannel == .inUse {
-                microphoneSwitch
+            let showsMicrophone = model.snapshot.voiceChannel == .inUse
+            if model.batteryLevel != nil || showsMicrophone {
+                HStack(spacing: 18) {
+                    if let percent = model.batteryLevel {
+                        BatteryTile(percent: percent)
+                    }
+                    if showsMicrophone {
+                        microphoneSwitch
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            if BridgeHealth(model.snapshot) == .ready {
+                howToTalk
+            }
         }
     }
 
@@ -26,22 +38,22 @@ struct HomeView: View {
     private var remoteCard: some View {
         switch BridgeHealth(model.snapshot) {
         case .ready:
-            StatusCard(symbol: "checkmark.circle.fill", color: Palette.ok, title: "可以用了")
+            StatusCard(glyph: "checkmark", color: Palette.ok, title: "可以用了")
         case .paused:
-            StatusCard(symbol: "pause.circle.fill", color: Palette.paused, title: "遥控器已暂停") {
+            StatusCard(glyph: "pause.fill", color: Palette.paused, title: "遥控器已暂停") {
                 Button("恢复遥控器") { model.setBridgeEnabled(true, source: "home") }
                     .buttonStyle(PrimaryButtonStyle())
             }
         case .attention(let step):
-            problemCard(step, color: Palette.attention, symbol: "exclamationmark.circle.fill")
+            problemCard(step, color: Palette.attention, glyph: "exclamationmark")
         case .broken(let step):
-            problemCard(step, color: Palette.broken, symbol: "xmark.circle.fill")
+            problemCard(step, color: Palette.broken, glyph: "xmark")
         }
     }
 
-    private func problemCard(_ step: SetupStep, color: Color, symbol: String) -> some View {
+    private func problemCard(_ step: SetupStep, color: Color, glyph: String) -> some View {
         let voiceChannel = model.snapshot.voiceChannel
-        return StatusCard(symbol: symbol, color: color, title: step.problemTitle(voiceChannel: voiceChannel)) {
+        return StatusCard(glyph: glyph, color: color, title: step.problemTitle(voiceChannel: voiceChannel)) {
             Button(step.fixTitle(voiceChannel: voiceChannel)) {
                 guard step != .tryIt else {
                     openSetup()
@@ -54,20 +66,17 @@ struct HomeView: View {
     }
 
     private var microphoneSwitch: some View {
-        HStack(spacing: 16) {
-            Text("麦克风")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(Palette.ink)
-            Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            TileTitle(symbol: "mic.fill", title: "麦克风")
             HStack(spacing: 4) {
                 micOption("遥控器", symbol: "dot.radiowaves.left.and.right", remote: true)
                 micOption("电脑", symbol: "laptopcomputer", remote: false)
             }
             .padding(4)
-            .background(Capsule().fill(Palette.background))
+            .background(Capsule().fill(Palette.well))
         }
-        .padding(.horizontal, 22)
-        .frame(minHeight: 76)
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .card()
     }
 
@@ -82,52 +91,157 @@ struct HomeView: View {
                 Image(systemName: symbol)
                 Text(title)
             }
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundColor(selected ? .white : Palette.muted)
-            .frame(width: 132, height: 48)
+            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .foregroundColor(selected ? Palette.onColor : Palette.muted)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(Capsule().fill(selected ? Palette.accent : Color.clear))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.15), value: selected)
         .help(settings.inputToggleHotKey.map { "快捷键 \($0.displayName)" } ?? "")
+    }
+
+    /// The two everyday keys, drawn like the remote's own round buttons.
+    private var howToTalk: some View {
+        HStack(spacing: 18) {
+            HowToTile(symbol: "mic.fill", text: "按住说话")
+            if settings.binding(for: .tap(.power), app: nil) == .preset(.escape) {
+                HowToTile(symbol: "power", text: "停下 Claude")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 private struct StatusCard<Action: View>: View {
-    let symbol: String
+    let glyph: String
     let color: Color
     let title: String
     let action: Action
 
-    init(symbol: String, color: Color, title: String, @ViewBuilder action: () -> Action) {
-        self.symbol = symbol
+    init(glyph: String, color: Color, title: String, @ViewBuilder action: () -> Action) {
+        self.glyph = glyph
         self.color = color
         self.title = title
         self.action = action()
     }
 
     var body: some View {
-        VStack(spacing: 22) {
-            Image(systemName: symbol)
-                .font(.system(size: 96, weight: .bold))
-                .foregroundColor(color)
+        VStack(spacing: 20) {
+            StateBadge(glyph: glyph, color: color)
             Text(title)
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: 30, weight: .heavy, design: .rounded))
                 .foregroundColor(Palette.ink)
                 .multilineTextAlignment(.center)
             action
                 .frame(maxWidth: 360)
         }
-        .padding(.vertical, 40)
+        .padding(.vertical, 30)
         .padding(.horizontal, 28)
-        .frame(maxWidth: .infinity)
-        .card()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .card(tint: color)
     }
 }
 
 extension StatusCard where Action == EmptyView {
-    init(symbol: String, color: Color, title: String) {
-        self.init(symbol: symbol, color: color, title: title) { EmptyView() }
+    init(glyph: String, color: Color, title: String) {
+        self.init(glyph: glyph, color: color, title: title) { EmptyView() }
+    }
+}
+
+private struct BatteryTile: View {
+    let percent: Int
+
+    private var color: Color {
+        percent <= 20 ? Palette.broken : percent <= 40 ? Palette.attention : Palette.ok
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TileTitle(symbol: "dot.radiowaves.left.and.right", title: "遥控器电量")
+            HStack(spacing: 12) {
+                BatteryGlyph(fraction: CGFloat(percent) / 100, color: color)
+                Text("\(percent)%")
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .foregroundColor(Palette.ink)
+            }
+            .frame(minHeight: 52)
+        }
+        .padding(18)
+        .frame(width: 230, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .card()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A chunky battery drawn in place: the system's battery symbols only come
+/// in four steps on older macOS.
+private struct BatteryGlyph: View {
+    let fraction: CGFloat
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 2) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Palette.muted.opacity(0.6), lineWidth: 2.5)
+                .overlay(
+                    GeometryReader { geometry in
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(color)
+                            .frame(width: max(6, (geometry.size.width) * min(1, max(0, fraction))))
+                    }
+                    .padding(5)
+                )
+                .frame(width: 52, height: 28)
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Palette.muted.opacity(0.6))
+                .frame(width: 4, height: 11)
+        }
+    }
+}
+
+private struct TileTitle: View {
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+            Text(title)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+        }
+        .foregroundColor(Palette.muted)
+    }
+}
+
+private struct HowToTile: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            // The remote's keys are dark discs with a light glyph.
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(Color.white)
+                .frame(width: 52, height: 52)
+                .background(
+                    Circle()
+                        .fill(Color(white: 0.16))
+                        .overlay(Circle().strokeBorder(Palette.ok, lineWidth: 3).padding(-5))
+                )
+                .padding(5)
+            Text(text)
+                .font(.system(size: 21, weight: .heavy, design: .rounded))
+                .foregroundColor(Palette.ink)
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .card()
     }
 }
 

@@ -16,16 +16,23 @@ private struct PrimaryButtonBody: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         configuration.label
-            .font(.system(size: 19, weight: .semibold))
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity, minHeight: 56)
+            .font(.system(size: 19, weight: .bold, design: .rounded))
+            .foregroundColor(isEnabled ? Palette.onColor : Palette.muted)
+            .frame(maxWidth: .infinity, minHeight: 58)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                shape
                     .fill(isEnabled ? color : Palette.disabled)
                     .brightness(configuration.isPressed ? -0.08 : 0)
+                    // A soft glow under the button that flattens as it sinks.
+                    .shadow(
+                        color: isEnabled ? color.opacity(configuration.isPressed ? 0.15 : 0.35) : .clear,
+                        radius: configuration.isPressed ? 2 : 10,
+                        y: configuration.isPressed ? 1 : 5
+                    )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(shape)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .offset(y: configuration.isPressed ? 2 : 0)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
@@ -36,7 +43,7 @@ private struct PrimaryButtonBody: View {
 struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
             .foregroundColor(Palette.accent)
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Rectangle())
@@ -53,7 +60,7 @@ struct SegmentedProgressBar: View {
             ForEach(0..<count, id: \.self) { index in
                 Capsule()
                     .fill(index <= filled ? Palette.ok : Palette.line)
-                    .frame(height: 8)
+                    .frame(height: 10)
             }
         }
         .animation(.easeOut(duration: 0.25), value: filled)
@@ -76,12 +83,12 @@ struct SwitchRow: View {
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule()
                         .fill(isOn ? Palette.ok : Palette.disabled)
-                        .frame(width: 46, height: 28)
+                        .frame(width: 50, height: 30)
                     Circle()
-                        .fill(Color.white)
-                        .frame(width: 22, height: 22)
+                        .fill(Palette.onColor)
+                        .frame(width: 24, height: 24)
                         .padding(3)
-                        .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+                        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
                 }
                 .animation(.easeOut(duration: 0.15), value: isOn)
             }
@@ -96,19 +103,26 @@ struct SwitchRow: View {
     }
 }
 
-/// White rounded container used for cards and row groups.
+/// The rounded container used for cards and row groups. A `tint` washes the
+/// card in a state color.
 struct CardBackground: ViewModifier {
+    var tint: Color?
+
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         content
-            .background(Palette.card)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Palette.line, lineWidth: 1)
+            .background(
+                ZStack {
+                    Palette.card
+                    tint?.opacity(0.13)
+                }
             )
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(tint?.opacity(0.35) ?? Palette.line, lineWidth: 1.5))
+            .shadow(color: Color.black.opacity(0.04), radius: 10, y: 3)
     }
 }
 
 extension View {
-    func card() -> some View { modifier(CardBackground()) }
+    func card(tint: Color? = nil) -> some View { modifier(CardBackground(tint: tint)) }
 }

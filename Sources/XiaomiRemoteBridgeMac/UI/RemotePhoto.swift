@@ -44,20 +44,22 @@ struct RemotePhoto: View {
     var visibleHeight: CGFloat = 1
     var highlighted: Set<RemoteButton> = []
     var highlightColor = Palette.accent
-    /// Keys drawn faded, so the remaining keys stand out.
-    var dimmed: Set<RemoteButton> = []
-    /// Keys outlined without the selection fill.
-    var ringed: Set<RemoteButton> = []
+    /// Keys circled with a dashed line, such as the keys an app changes.
+    var marked: Set<RemoteButton> = []
     var onTap: ((RemoteButton) -> Void)?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var height: CGFloat { width / Self.aspect }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if let photo = RemoteImageCatalog.image(for: variant) {
+                // The photo is shot on white; in dark mode it is toned down so
+                // it reads as a lit product shot instead of a glaring hole.
                 Image(nsImage: photo)
                     .resizable()
                     .frame(width: width, height: height)
+                    .brightness(colorScheme == .dark ? -0.14 : 0)
             } else {
                 Palette.line.frame(width: width, height: height)
             }
@@ -66,18 +68,27 @@ struct RemotePhoto: View {
             }
         }
         .frame(width: width, height: height * visibleHeight, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Palette.line, lineWidth: colorScheme == .dark ? 0 : 1)
+        )
     }
 
     @ViewBuilder
     private func hotspot(_ button: RemoteButton) -> some View {
         let frame = Self.frame(of: button, variant: variant)
         let isOn = highlighted.contains(button)
-        let isRinged = ringed.contains(button)
-        let shape = Capsule()
+        let shape = Pill()
         let spot = shape
-            .fill(isOn ? highlightColor.opacity(0.28) : dimmed.contains(button) ? Palette.background.opacity(0.6) : Color.clear)
-            .overlay(shape.strokeBorder(isOn || isRinged ? highlightColor : Color.clear, lineWidth: isOn ? 3 : 2))
+            .fill(isOn ? highlightColor.opacity(0.25) : Color.clear)
+            .overlay(
+                shape.strokeBorder(
+                    isOn || marked.contains(button) ? highlightColor : Color.clear,
+                    style: StrokeStyle(lineWidth: isOn ? 3 : 2, dash: isOn ? [] : [4, 3])
+                )
+            )
+            .shadow(color: isOn ? highlightColor.opacity(0.6) : .clear, radius: 6)
             .contentShape(shape)
             .frame(width: frame.width * width, height: frame.height * height)
             .position(x: frame.midX * width, y: frame.midY * height)

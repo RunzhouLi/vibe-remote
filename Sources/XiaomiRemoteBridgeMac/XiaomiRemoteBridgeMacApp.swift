@@ -346,9 +346,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         window.title = "Vibe Remote"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        // The design is light-only; pin it so dark mode cannot invert the text.
-        window.appearance = NSAppearance(named: .aqua)
-        window.backgroundColor = NSColor(Palette.background)
+        // No appearance is pinned: the window and Palette follow the system.
+        window.backgroundColor = Palette.windowBackground
         window.contentViewController = hostingController
         window.delegate = self
         window.isReleasedWhenClosed = false

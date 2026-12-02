@@ -33,9 +33,7 @@ struct SetupView: View {
                 stepBody
                     .opacity(celebrating ? 0.15 : 1)
                 if celebrating {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 120, weight: .bold))
-                        .foregroundColor(Palette.ok)
+                    StateBadge(glyph: "checkmark", color: Palette.ok, size: 110)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
@@ -94,8 +92,8 @@ struct SetupView: View {
                         MicWaves(active: model.isStreaming)
                         RemotePhoto(
                             variant: settings.xiaomiRemoteVariant,
-                            width: 200,
-                            visibleHeight: 0.2,
+                            width: 240,
+                            visibleHeight: 0.22,
                             highlighted: [.microphone],
                             highlightColor: model.isStreaming ? Palette.ok : Palette.accent
                         )
@@ -191,13 +189,14 @@ private struct StepLayout<Illustration: View>: View {
         VStack(spacing: 28) {
             illustration()
             Text(title)
-                .font(.system(size: 28, weight: .bold))
+                .font(.system(size: 28, weight: .heavy, design: .rounded))
                 .foregroundColor(Palette.ink)
+                .lineSpacing(4)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint {
                 Text(hint)
-                    .font(.system(size: 17))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(Palette.muted)
             }
         }
@@ -208,11 +207,18 @@ private struct StepSymbol: View {
     let name: String
 
     var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 64, weight: .semibold))
-            .foregroundColor(Palette.accent)
-            .frame(width: 150, height: 150)
-            .background(Circle().fill(Palette.accent.opacity(0.10)))
+        ZStack {
+            Circle()
+                .fill(Palette.accent.opacity(0.10))
+                .frame(width: 200, height: 200)
+            Circle()
+                .fill(Palette.accent)
+                .frame(width: 140, height: 140)
+                .shadow(color: Palette.accent.opacity(0.4), radius: 14, y: 6)
+            Image(systemName: name)
+                .font(.system(size: 60, weight: .bold))
+                .foregroundColor(Palette.onColor)
+        }
     }
 }
 
@@ -277,8 +283,9 @@ private struct DoneSummary: View {
 
     var body: some View {
         VStack(spacing: 28) {
+            StateBadge(glyph: "checkmark", color: Palette.ok, size: 72)
             Text("好了")
-                .font(.system(size: 34, weight: .bold))
+                .font(.system(size: 34, weight: .heavy, design: .rounded))
                 .foregroundColor(Palette.ink)
             HStack(alignment: .center, spacing: 28) {
                 RemotePhoto(
@@ -302,14 +309,17 @@ private struct DoneSummary: View {
     private func tip<Key: View>(_ key: Key, _ text: String) -> some View {
         HStack(spacing: 14) {
             key
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundColor(Palette.ok)
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 14)
                 .frame(minWidth: 72, minHeight: 40)
-                .background(Capsule().fill(Palette.ok.opacity(0.12)))
+                .background(Capsule().fill(Palette.ok.opacity(0.15)))
             Text(text)
-                .font(.system(size: 19, weight: .semibold))
+                .font(.system(size: 19, weight: .bold, design: .rounded))
                 .foregroundColor(Palette.ink)
+                .fixedSize()
         }
     }
 }

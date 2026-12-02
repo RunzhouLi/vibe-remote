@@ -14,6 +14,14 @@ struct MainView: View {
         case keys
         case settings
 
+        var symbol: String {
+            switch self {
+            case .home: return "house.fill"
+            case .keys: return "circle.grid.cross.fill"
+            case .settings: return "gearshape.fill"
+            }
+        }
+
         var title: String {
             switch self {
             case .home: return "主页"
@@ -32,23 +40,29 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 ForEach(Tab.allCases, id: \.self) { item in
                     Button { tab = item } label: {
-                        Text(item.title)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(tab == item ? .white : Palette.ink)
-                            .frame(width: 96, height: 36)
-                            .background(Capsule().fill(tab == item ? Palette.ink : Color.clear))
-                            .contentShape(Capsule())
+                        HStack(spacing: 7) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 13, weight: .bold))
+                            Text(item.title)
+                        }
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundColor(tab == item ? Palette.background : Palette.muted)
+                        .frame(width: 104, height: 38)
+                        .background(Capsule().fill(tab == item ? Palette.ink : Color.clear))
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(4)
-            .background(Capsule().fill(Palette.line.opacity(0.6)))
+            .background(Pill().fill(Palette.well))
+            .overlay(Pill().strokeBorder(Palette.line, lineWidth: 1))
+            .animation(.easeOut(duration: 0.15), value: tab)
             .padding(.top, 8)
-            .padding(.bottom, 20)
+            .padding(.bottom, 22)
 
             Group {
                 switch tab {

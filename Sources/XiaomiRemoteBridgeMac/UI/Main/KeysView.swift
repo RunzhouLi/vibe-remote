@@ -18,19 +18,30 @@ struct KeysView: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 24) {
-                RemotePhoto(
-                    variant: settings.xiaomiRemoteVariant,
-                    width: 210,
-                    visibleHeight: 0.64,
-                    highlighted: [selected],
-                    dimmed: layerApp == nil ? [] : Set(settings.xiaomiRemoteVariant.mappableButtons).subtracting(overriddenKeys),
-                    ringed: overriddenKeys,
-                    onTap: { selected = $0 }
-                )
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(spacing: 14) {
+                    RemotePhoto(
+                        variant: settings.xiaomiRemoteVariant,
+                        width: 230,
+                        visibleHeight: 0.64,
+                        highlighted: [selected],
+                        marked: overriddenKeys,
+                        onTap: { selected = $0 }
+                    )
+                    Label("点一个键", systemImage: "hand.point.up.left.fill")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundColor(Palette.muted)
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Palette.well))
+                VStack(alignment: .leading, spacing: 18) {
                     layerPills
                     ScrollView {
-                        section(selected.displayName) { keyRows }
+                        VStack(alignment: .leading, spacing: 12) {
+                            section(selected.displayName) { keyRows }
+                            if let app = layerApp {
+                                overrideLegend(app)
+                            }
+                        }
                     }
                     HStack {
                         Spacer()
@@ -72,9 +83,9 @@ struct KeysView: View {
     }
 
     private func section<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 24, weight: .heavy, design: .rounded))
                 .foregroundColor(Palette.ink)
                 .padding(.leading, 4)
             VStack(spacing: 0) { rows() }
@@ -102,14 +113,14 @@ struct KeysView: View {
         Button { PointerMenu.show(menu(for: trigger)) } label: {
             HStack(spacing: 12) {
                 title()
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundColor(Palette.ink)
                 Spacer(minLength: 8)
                 bindingLabel(trigger)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundColor(Palette.muted)
             }
             .padding(.horizontal, 18)
@@ -119,14 +130,30 @@ struct KeysView: View {
         .buttonStyle(.plain)
     }
 
-    private func bindingLabel(_ trigger: KeyTrigger) -> Text {
-        if let app = layerApp, settings.bindingLayers.appOverrides[app]?[trigger] == nil {
-            return Text("跟随全局").foregroundColor(Palette.muted)
+    /// In an app layer a gesture the app does not change shows what it
+    /// inherits from 所有应用 in grey; one the app changes is in ink after a dot.
+    private func bindingLabel(_ trigger: KeyTrigger) -> some View {
+        let override = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
+        let inherited = layerApp != nil && override == nil
+        let binding = override ?? settings.binding(for: trigger, app: nil)
+        let isOff = binding.map { $0.isDisabled && !trigger.isTap } ?? true
+        return HStack(spacing: 8) {
+            if override != nil {
+                OverrideDot()
+            }
+            Text(isOff ? "无" : binding?.displayName ?? "无")
+                .foregroundColor(inherited || (isOff && override == nil) ? Palette.muted : Palette.ink)
         }
-        guard let binding = settings.binding(for: trigger, app: layerApp),
-              !(binding.isDisabled && !trigger.isTap)
-        else { return Text("无").foregroundColor(Palette.muted) }
-        return Text(binding.displayName).foregroundColor(Palette.ink)
+    }
+
+    private func overrideLegend(_ app: String) -> some View {
+        HStack(spacing: 8) {
+            OverrideDot()
+            Text("只在 \(AppIdentity(bundleID: app).name) 里这样用")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(Palette.muted)
+        }
+        .padding(.leading, 6)
     }
 
     /// The same choices for every trigger: the presets, recording a shortcut,
@@ -146,7 +173,7 @@ struct KeysView: View {
         let sections = [actions, claude, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
         guard let app = layerApp else { return sections }
         return sections + [[
-            PointerMenu.Item(title: "跟随全局", isOn: settings.bindingLayers.appOverrides[app]?[trigger] == nil) {
+            PointerMenu.Item(title: "和所有应用一样", isOn: settings.bindingLayers.appOverrides[app]?[trigger] == nil) {
                 model.clearBinding(for: trigger, app: app)
             },
         ]]
@@ -178,27 +205,30 @@ struct KeysView: View {
                     } label: { app.label }
                 }
             } label: {
-                Text("＋")
-                    .font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .heavy))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(Capsule().strokeBorder(Palette.line, lineWidth: 1.5))
+            .frame(height: 38)
+            .background(Pill().fill(Palette.card))
+            .overlay(Pill().strokeBorder(Palette.line, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+            .help("给一个应用单独设置按键")
         }
     }
 
     private func pill(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(isOn ? .white : Palette.ink)
-                .padding(.horizontal, 16)
-                .frame(height: 36)
-                .background(Capsule().fill(isOn ? Palette.accent : Palette.card))
-                .overlay(Capsule().strokeBorder(isOn ? Color.clear : Palette.line, lineWidth: 1.5))
-                .contentShape(Capsule())
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .fixedSize()
+                .foregroundColor(isOn ? Palette.onColor : Palette.ink)
+                .padding(.horizontal, 18)
+                .frame(height: 38)
+                .background(Pill().fill(isOn ? Palette.accent : Palette.card))
+                .overlay(Pill().strokeBorder(isOn ? Color.clear : Palette.line, lineWidth: 1.5))
+                .contentShape(Pill())
         }
         .buttonStyle(.plain)
     }
@@ -210,6 +240,14 @@ struct KeysView: View {
             .filter { $0 != Bundle.main.bundleIdentifier && settings.bindingLayers.appOverrides[$0] == nil }
             .map(AppIdentity.init)
             .sorted { $0.name < $1.name }
+    }
+}
+
+private struct OverrideDot: View {
+    var body: some View {
+        Circle()
+            .fill(Palette.accent)
+            .frame(width: 8, height: 8)
     }
 }
 
