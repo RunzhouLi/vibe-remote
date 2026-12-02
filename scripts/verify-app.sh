@@ -24,6 +24,15 @@ done
 APP="${APP:-$ROOT/dist/Vibe Remote.app}"
 PLIST="$APP/Contents/Info.plist"
 BINARY="$APP/Contents/MacOS/XiaomiRemoteBridgeMac"
+SPARKLE_FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+SPARKLE_VERSION_DIR="$SPARKLE_FRAMEWORK/Versions/B"
+SPARKLE_COMPONENTS=(
+  "$SPARKLE_VERSION_DIR/XPCServices/Installer.xpc"
+  "$SPARKLE_VERSION_DIR/XPCServices/Downloader.xpc"
+  "$SPARKLE_VERSION_DIR/Autoupdate"
+  "$SPARKLE_VERSION_DIR/Updater.app"
+  "$SPARKLE_FRAMEWORK"
+)
 
 test -d "$APP"
 test -f "$PLIST"
@@ -56,6 +65,47 @@ test "$(plutil -extract LSUIElement raw -o - "$PLIST")" = "false"
 test "$(plutil -extract CFBundleIconFile raw -o - "$PLIST")" = \
   "VibeRemote.icns"
 test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "11.0"
+
+# Updates: the fork's own feed and key, a daily check, and nothing installed or
+# reported without the user.
+test -f "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+test "$(plutil -extract SUFeedURL raw -o - "$PLIST")" = \
+  "https://github.com/RunzhouLi/vibe-remote/releases/latest/download/appcast.xml"
+test "$(plutil -extract SUPublicEDKey raw -o - "$PLIST")" = "WwfJgpcMNKPPpQxPIhV5YIh0DBJbQ/AQaTTUC3ulphs="
+test "$(plutil -extract SUEnableAutomaticChecks raw -o - "$PLIST")" = "true"
+test "$(plutil -extract SUScheduledCheckInterval raw -o - "$PLIST")" = "86400"
+test "$(plutil -extract SUAutomaticallyUpdate raw -o - "$PLIST")" = "false"
+test "$(plutil -extract SUAllowsAutomaticUpdates raw -o - "$PLIST")" = "false"
+test "$(plutil -extract SUEnableSystemProfiling raw -o - "$PLIST")" = "false"
+test "$(plutil -extract SURequireSignedFeed raw -o - "$PLIST")" = "true"
+test "$(plutil -extract SUVerifyUpdateBeforeExtraction raw -o - "$PLIST")" = "true"
+test "$(plutil -extract CFBundleShortVersionString raw -o - "$SPARKLE_VERSION_DIR/Resources/Info.plist")" = "2.9.2"
+for component in "${SPARKLE_COMPONENTS[@]}"; do
+  test -e "$component"
+  if codesign -d --entitlements :- "$component" 2>/dev/null | rg -q 'get-task-allow'; then
+    print -u2 "Sparkle component contains forbidden get-task-allow entitlement: $component"
+    exit 1
+  fi
+done
+# Sparkle only installs an update signed like the running app, so every helper
+# must carry the app's own certificate.
+APP_LEAF="$(codesign -dr - "$APP" 2>&1 | rg -o 'certificate leaf = H"[0-9a-f]+"' || true)"
+if [[ -n "$APP_LEAF" ]]; then
+  for component in "${SPARKLE_COMPONENTS[@]}"; do
+    if ! codesign -dr - "$component" 2>&1 | rg -Fq "$APP_LEAF"; then
+      print -u2 "Sparkle component is not signed with the app's certificate: $component"
+      exit 1
+    fi
+  done
+fi
+for arch in $(lipo -archs "$BINARY"); do
+  if ! xcrun otool -l -arch "$arch" "$BINARY" | \
+      awk '/LC_RPATH/{capture=1; next} capture && /path @executable_path\/\.\.\/Frameworks/{found=1} END{exit found ? 0 : 1}'; then
+    print -u2 "missing bundled-framework runtime search path for $arch"
+    exit 1
+  fi
+done
+test "$(find "$APP/Contents/Frameworks" -mindepth 1 -maxdepth 1 -print | sed "s#^$APP/Contents/Frameworks/##")" = "Sparkle.framework"
 test -n "$(plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$PLIST")"
 
 codesign --verify --deep --strict "$APP"
@@ -116,8 +166,8 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   done
 fi
 
-EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/Resources/recipes/builtin.json\nContents/_CodeSignature/CodeResources'
-ACTUAL_FILES="$(find "$APP/Contents" -type f -print | sed "s#^$APP/##" | LC_ALL=C sort)"
+EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/Sparkle-LICENSE.txt\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/Resources/recipes/builtin.json\nContents/_CodeSignature/CodeResources'
+ACTUAL_FILES="$(find "$APP/Contents" -path "$APP/Contents/Frameworks" -prune -o -type f -print | sed "s#^$APP/##" | LC_ALL=C sort)"
 NOTARIZED_EXPECTED_FILES=$'Contents/CodeResources\n'"$EXPECTED_FILES"
 if [[ "$ACTUAL_FILES" = "$NOTARIZED_EXPECTED_FILES" ]]; then
   # stapler adds only this ticket file at the app root.  Do not permit an

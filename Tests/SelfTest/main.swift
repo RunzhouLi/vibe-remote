@@ -2085,6 +2085,12 @@ check(
     "voice output: a player on a stopped engine is never started"
 )
 
+check(
+    UpdatePolicy.feedURLString == "https://github.com/RunzhouLi/vibe-remote/releases/latest/download/appcast.xml" &&
+        UpdatePolicy.scheduledCheckInterval == 86_400 && !UpdatePolicy.allowsAutomaticInstallation,
+    "update policy pins the fork's own feed, a daily check, and user-confirmed installation"
+)
+
 // MARK: Voice shortcuts
 
 /// Plays an app for the recipe executor: a list of nodes that actions may change.

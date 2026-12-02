@@ -2,6 +2,7 @@
 # Installs Vibe Remote and what it needs:
 #   1. BlackHole 2ch, the loopback audio device that carries the remote's voice
 #   2. Vibe Remote, the signed app from the latest GitHub Release, into /Applications
+#      (Apple Silicon; Intel Macs build it from source instead)
 #
 #   curl -fsSL https://raw.githubusercontent.com/RunzhouLi/vibe-remote/main/scripts/install.sh | zsh
 #
@@ -44,7 +45,8 @@ main() {
     install_blackhole
   fi
   # Set as a global, not printed: a $(...) subshell would swallow fail's exit.
-  if [[ "${VIBE_REMOTE_FROM_SOURCE:-0}" == 1 ]]; then
+  # Releases are Apple Silicon only, so Intel Macs build from source.
+  if [[ "${VIBE_REMOTE_FROM_SOURCE:-0}" == 1 || "$(uname -m)" != "arm64" ]]; then
     build_from_source
   else
     download_release
