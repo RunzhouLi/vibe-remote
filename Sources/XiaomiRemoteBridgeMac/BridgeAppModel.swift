@@ -52,6 +52,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// mic key dispatches from this, not from a fresh resolve, because the
     /// mapping may only change while the key is up and no stream runs.
     private var appliedVoiceBinding: ButtonBinding = .hardwareFn
+    /// Pending re-try of F5→Fn. After a Bluetooth reconnect the remote's HID
+    /// event service shows up a little after the connection is ready, so the
+    /// first apply can match nothing; without a retry the voice key stays plain
+    /// F5 until the app restarts.
+    private var fnMappingRetry: DispatchWorkItem?
+    private var fnMappingRetryDelay: TimeInterval = 0.5
     private var remoteVoiceKeyIsDown = false
     /// Recognises the RC003 voice-key double-click from independent HID and ATVV
     /// sources. Neither source delays or consumes the hold-to-talk path.
@@ -647,6 +653,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             remoteVoiceKeyMonitor.stop()
             hidMonitor.stop()
             updateVoiceFunctionKeyState(streaming: false)
+            resetFnMappingRetry()
             _ = voiceFunctionMapper.restore()
             hidStatus = "等待识别遥控器型号"
             voiceShortcutStatus = "等待识别遥控器型号"
@@ -768,11 +775,40 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         // Stop injecting the chord before F5 becomes Fn again.
         appliedVoiceBinding = .hardwareFn
         let applied = voiceFunctionMapper.apply()
+        if applied {
+            resetFnMappingRetry()
+        } else {
+            scheduleFnMappingRetry()
+        }
         guard !isStreaming else { return true }
         voiceShortcutStatus = applied
             ? "遥控器语音键已硬件映射为 Fn"
             : "等待遥控器 Fn 硬件映射"
         return true
+    }
+
+    /// Retries F5→Fn at 0.5, 1, 2, 4 and 8 s while the remote stays connected
+    /// and the mapping still matched no service. A failed retry reschedules
+    /// itself through `applyVoiceFunctionMapping`.
+    private func scheduleFnMappingRetry() {
+        guard fnMappingRetry == nil, fnMappingRetryDelay <= 8 else { return }
+        let delay = fnMappingRetryDelay
+        fnMappingRetryDelay *= 2
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.fnMappingRetry = nil
+            guard case .ready = self.bluetoothState, !self.voiceFunctionMapper.isApplied else { return }
+            AppLogger.shared.write("VOICE FN MAPPING retry after=\(delay)s")
+            self.applyVoiceFunctionMapping()
+        }
+        fnMappingRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: retry)
+    }
+
+    private func resetFnMappingRetry() {
+        fnMappingRetry?.cancel()
+        fnMappingRetry = nil
+        fnMappingRetryDelay = 0.5
     }
 
     /// Rechecks the actual IOHID service at device-adoption time. A custom
