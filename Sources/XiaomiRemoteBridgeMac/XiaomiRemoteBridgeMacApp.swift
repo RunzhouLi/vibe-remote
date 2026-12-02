@@ -325,7 +325,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         if mainWindowController == nil {
             let controller = makeWindowController(
                 MainView(model: model) { [weak self] in self?.showSetup() },
-                size: NSSize(width: 760, height: 680),
+                size: NSSize(width: 1180, height: 800),
                 resizable: true
             )
             controller.window?.minSize = NSSize(width: 720, height: 640)

@@ -1,14 +1,24 @@
 import AppKit
 import SwiftUI
 
-/// The clickable remote, the layer pills and the selected key's gestures.
+/// Every key's gestures at once, around the remote, with a line from each card
+/// to its key. A narrow window drops the lines and lists the cards beside a
+/// smaller remote.
 struct KeysView: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
-    @State private var selected: RemoteButton = .ok
+    /// The key last picked on the remote or a card; its line and key stay lit.
+    @State private var selected: RemoteButton?
+    @State private var hovered: RemoteButton?
     @State private var recording: KeyTrigger?
     /// `nil` edits the layer for all apps.
     @State private var layerApp: String?
+
+    /// Cards sit on the side of the remote their key is on.
+    private static let leftKeys: [RemoteButton] = [.power, .up, .left, .back, .home, .menu]
+    private static let rightKeys: [RemoteButton] = [.microphone, .right, .ok, .down, .volumeUp, .volumeDown, .tv]
+    /// Below this width two card columns and the remote no longer fit side by side.
+    private static let overviewMinWidth: CGFloat = 1040
 
     init(model: BridgeAppModel) {
         self.model = model
@@ -16,47 +26,35 @@ struct KeysView: View {
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            HStack(alignment: .top, spacing: 24) {
-                VStack(spacing: 14) {
-                    RemotePhoto(
-                        variant: settings.xiaomiRemoteVariant,
-                        width: 230,
-                        visibleHeight: 0.64,
-                        highlighted: [selected],
-                        marked: overriddenKeys,
-                        onTap: { selected = $0 }
-                    )
-                    Label("点一个键", systemImage: "hand.point.up.left.fill")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundColor(Palette.muted)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 16) {
+                layerPills
+                Spacer()
+                if let app = layerApp {
+                    overrideLegend(app)
                 }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Palette.well))
-                VStack(alignment: .leading, spacing: 18) {
-                    layerPills
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            section(selected.displayName) { keyRows }
-                            if let app = layerApp {
-                                overrideLegend(app)
-                            }
-                        }
+            }
+            GeometryReader { proxy in
+                ScrollView {
+                    if proxy.size.width >= Self.overviewMinWidth {
+                        overview.frame(minHeight: proxy.size.height)
+                    } else {
+                        list
                     }
-                    HStack {
-                        Spacer()
-                        if let app = layerApp {
-                            HoldButton(title: "移除这个应用") {
-                                layerApp = nil
-                                model.removeAppLayer(app)
-                                model.play(.success)
-                            }
-                        }
-                        HoldButton(title: "恢复默认") {
-                            model.resetBindings(app: layerApp)
-                            model.play(.success)
-                        }
+                }
+            }
+            HStack {
+                Spacer()
+                if let app = layerApp {
+                    HoldButton(title: "移除这个应用") {
+                        layerApp = nil
+                        model.removeAppLayer(app)
+                        model.play(.success)
                     }
+                }
+                HoldButton(title: "恢复默认") {
+                    model.resetBindings(app: layerApp)
+                    model.play(.success)
                 }
             }
         }
@@ -76,58 +74,154 @@ struct KeysView: View {
         }
     }
 
+    private var overview: some View {
+        let keys = settings.xiaomiRemoteVariant.mappableButtons
+        return HStack(alignment: .center, spacing: 64) {
+            cardColumn(Self.leftKeys.filter(keys.contains))
+            remote(width: 300)
+                .anchorPreference(key: KeyAnchors.self, value: .bounds) { [.photo: $0] }
+            cardColumn(Self.rightKeys.filter(keys.contains))
+        }
+        .padding(.vertical, 8)
+        // Over the photo, so each line reaches its key; clicks still go to the hotspots.
+        .overlayPreferenceValue(KeyAnchors.self) { anchors in
+            GeometryReader { proxy in
+                connectors(anchors, in: proxy)
+            }
+            .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var list: some View {
+        HStack(alignment: .top, spacing: 24) {
+            remote(width: 200)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Palette.well))
+            cardColumn(settings.xiaomiRemoteVariant.mappableButtons)
+        }
+    }
+
+    private func remote(width: CGFloat) -> some View {
+        RemotePhoto(
+            variant: settings.xiaomiRemoteVariant,
+            width: width,
+            visibleHeight: 0.66,
+            highlighted: Set([hovered ?? selected].compactMap { $0 }),
+            marked: overriddenKeys,
+            onTap: { selected = $0 }
+        )
+    }
+
+    private func cardColumn(_ buttons: [RemoteButton]) -> some View {
+        VStack(spacing: 10) {
+            ForEach(buttons) { button in
+                card(button)
+                    .anchorPreference(key: KeyAnchors.self, value: .bounds) { [.card(button): $0] }
+            }
+        }
+        .frame(maxWidth: 360)
+    }
+
+    private func card(_ button: RemoteButton) -> some View {
+        let isLit = button == hovered || button == selected
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(button.displayName)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(Palette.ink)
+            HStack(spacing: 6) {
+                ForEach(triggers(of: button)) { trigger in
+                    cell(trigger)
+                }
+            }
+        }
+        .padding(10)
+        .card()
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(isLit ? Palette.accent : Color.clear, lineWidth: 2)
+        )
+        .onHover { hovered = $0 ? button : (hovered == button ? nil : hovered) }
+    }
+
+    /// The voice key only holds to talk; keys without a long press get no cell for it.
+    private func triggers(of button: RemoteButton) -> [KeyTrigger] {
+        guard button != .microphone else { return [.tap(button)] }
+        return [.tap(button), .doubleTap(button)] + (button.canHold ? [.hold(button)] : [])
+    }
+
+    private func cell(_ trigger: KeyTrigger) -> some View {
+        Button {
+            selected = trigger.button
+            PointerMenu.show(menu(for: trigger))
+        } label: {
+            VStack(spacing: 3) {
+                Text(trigger == .tap(.microphone) ? "按住" : gestureName(trigger))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Palette.muted)
+                bindingLabel(trigger)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(bindingHelp(trigger))
+    }
+
+    private func gestureName(_ trigger: KeyTrigger) -> String {
+        switch trigger {
+        case .tap: return "单击"
+        case .doubleTap: return "双击"
+        case .hold: return "长按"
+        }
+    }
+
+    /// A curve from each card's inner edge to its key on the photo; the lit key's is in accent.
+    private func connectors(_ anchors: [KeyAnchor: Anchor<CGRect>], in proxy: GeometryProxy) -> some View {
+        let photo = anchors[.photo].map { proxy[$0] } ?? .zero
+        let variant = settings.xiaomiRemoteVariant
+        let lines = anchors.compactMap { id, anchor -> (RemoteButton, CGPoint, CGPoint)? in
+            guard case let .card(button) = id else { return nil }
+            let card = proxy[anchor]
+            let spot = RemotePhoto.frame(of: button, variant: variant)
+            let end = CGPoint(
+                x: photo.minX + spot.midX * photo.width,
+                y: photo.minY + spot.midY * photo.width / RemotePhoto.aspect
+            )
+            let start = CGPoint(x: card.midX < photo.midX ? card.maxX : card.minX, y: card.midY)
+            return (button, start, end)
+        }
+        let lit = hovered ?? selected
+        return ZStack {
+            ForEach(lines, id: \.0) { line in
+                let isLit = line.0 == lit
+                Path { path in
+                    let bend = (line.2.x - line.1.x) * 0.55
+                    path.move(to: line.1)
+                    path.addCurve(
+                        to: line.2,
+                        control1: CGPoint(x: line.1.x + bend, y: line.1.y),
+                        control2: CGPoint(x: line.2.x - bend * 0.4, y: line.2.y)
+                    )
+                }
+                .stroke(isLit ? Palette.accent : Palette.muted.opacity(0.4), lineWidth: isLit ? 2 : 1)
+                Circle()
+                    .fill(isLit ? Palette.accent : Palette.muted.opacity(0.6))
+                    .frame(width: 5, height: 5)
+                    .position(line.2)
+            }
+        }
+    }
+
     /// Keys the shown app layer changes in any gesture; none for all apps.
     private var overriddenKeys: Set<RemoteButton> {
         let overrides = layerApp.flatMap { settings.bindingLayers.appOverrides[$0] } ?? [:]
         return Set(overrides.keys.map(\.button))
-    }
-
-    private func section<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
-                .foregroundColor(Palette.ink)
-                .padding(.leading, 4)
-            VStack(spacing: 0) { rows() }
-                .card()
-        }
-    }
-
-    @ViewBuilder
-    private var keyRows: some View {
-        if selected == .microphone {
-            triggerRow(.tap(.microphone)) { Text("按住") }
-        } else {
-            triggerRow(.tap(selected)) { Text("单击") }
-            Divider().padding(.leading, 18)
-            if selected.canHold {
-                triggerRow(.hold(selected)) { Text("长按") }
-                Divider().padding(.leading, 18)
-            }
-            triggerRow(.doubleTap(selected)) { Text("双击") }
-        }
-    }
-
-    /// A full-width row that opens the action menu for `trigger`.
-    private func triggerRow<Title: View>(_ trigger: KeyTrigger, @ViewBuilder title: () -> Title) -> some View {
-        Button { PointerMenu.show(menu(for: trigger)) } label: {
-            HStack(spacing: 12) {
-                title()
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundColor(Palette.ink)
-                Spacer(minLength: 8)
-                bindingLabel(trigger)
-                    .font(.system(size: 16, weight: .semibold))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Palette.muted)
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 56)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     /// In an app layer a gesture the app does not change shows what it
@@ -135,25 +229,34 @@ struct KeysView: View {
     private func bindingLabel(_ trigger: KeyTrigger) -> some View {
         let override = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
         let inherited = layerApp != nil && override == nil
-        let binding = override ?? settings.binding(for: trigger, app: nil)
-        let isOff = binding.map { $0.isDisabled && !trigger.isTap } ?? true
-        return HStack(spacing: 8) {
+        return HStack(spacing: 5) {
             if override != nil {
                 OverrideDot()
             }
-            Text(isOff ? "无" : binding?.displayName ?? "无")
-                .foregroundColor(inherited || (isOff && override == nil) ? Palette.muted : Palette.ink)
+            Text(bindingHelp(trigger))
+                .foregroundColor(inherited || bindingIsOff(trigger) && override == nil ? Palette.muted : Palette.ink)
         }
+    }
+
+    private func bindingHelp(_ trigger: KeyTrigger) -> String {
+        let binding = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
+            ?? settings.binding(for: trigger, app: nil)
+        return bindingIsOff(trigger) ? "无" : binding?.displayName ?? "无"
+    }
+
+    private func bindingIsOff(_ trigger: KeyTrigger) -> Bool {
+        let binding = layerApp.flatMap { settings.bindingLayers.appOverrides[$0]?[trigger] }
+            ?? settings.binding(for: trigger, app: nil)
+        return binding.map { $0.isDisabled && !trigger.isTap } ?? true
     }
 
     private func overrideLegend(_ app: String) -> some View {
         HStack(spacing: 8) {
             OverrideDot()
             Text("只在 \(AppIdentity(bundleID: app).name) 里这样用")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundColor(Palette.muted)
         }
-        .padding(.leading, 6)
     }
 
     /// The same choices for every trigger: the presets, recording a shortcut,
@@ -243,11 +346,25 @@ struct KeysView: View {
     }
 }
 
+private enum KeyAnchor: Hashable {
+    case photo
+    case card(RemoteButton)
+}
+
+/// Where the photo and each card are, so the connectors can be drawn between them.
+private struct KeyAnchors: PreferenceKey {
+    static var defaultValue: [KeyAnchor: Anchor<CGRect>] = [:]
+
+    static func reduce(value: inout [KeyAnchor: Anchor<CGRect>], nextValue: () -> [KeyAnchor: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 private struct OverrideDot: View {
     var body: some View {
         Circle()
             .fill(Palette.accent)
-            .frame(width: 8, height: 8)
+            .frame(width: 7, height: 7)
     }
 }
 
