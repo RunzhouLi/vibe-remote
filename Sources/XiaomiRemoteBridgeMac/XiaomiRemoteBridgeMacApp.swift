@@ -68,7 +68,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     func applicationDidBecomeActive(_ notification: Notification) {
         model.refreshLaunchAtLoginStatus()
         model.refreshPermissionGrants()
-        model.refreshPrivacyPermissionState()
     }
 
     private func installTerminationSignalHandlers() {
@@ -171,8 +170,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .receive(on: RunLoop.main)
             .compactMap { [weak self] in
                 guard let self else { return nil }
-                return self.model.settings.selectedDeviceProfile == .xiaomiRC003 &&
-                    SetupStep.shouldOpenSetup(for: self.model.snapshot)
+                return SetupStep.shouldOpenSetup(for: self.model.snapshot)
             }
             .removeDuplicates()
             .filter { $0 }
@@ -196,9 +194,8 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     }
 
     private func refreshMenuStatus() {
-        let isRC003 = model.settings.selectedDeviceProfile == .xiaomiRC003
         let snapshot = model.snapshot
-        let health = isRC003 ? BridgeHealth(snapshot) : .ready
+        let health = BridgeHealth(snapshot)
         switch health {
         case .ready:
             nextActionItem.title = ""
@@ -210,12 +207,11 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         }
         nextActionItem.isHidden = health == .ready
         nextActionSeparator.isHidden = health == .ready
-        let canSwitchMicrophone = isRC003 && snapshot.voiceChannel == .inUse
+        let canSwitchMicrophone = snapshot.voiceChannel == .inUse
         remoteMicItem.isHidden = !canSwitchMicrophone
         computerMicItem.isHidden = !canSwitchMicrophone
         remoteMicItem.state = model.systemInputIsVoice ? .on : .off
         computerMicItem.state = model.systemInputIsVoice ? .off : .on
-        pauseItem.isHidden = !isRC003
         refreshBatteryItem()
         pauseItem.title = model.bridgeEnabled ? "暂停遥控器" : "恢复遥控器"
         setIcon(health)

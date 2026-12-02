@@ -4,7 +4,6 @@ import Foundation
 /// from the model's real state in one place.
 struct BridgeSnapshot: Equatable {
     var remoteReady: Bool
-    var keyMappingEnabled: Bool
     var inputMonitoringGranted: Bool
     var accessibilityGranted: Bool
     var voiceChannel: VoiceChannelState
@@ -74,9 +73,8 @@ enum SetupStep: Int, CaseIterable, Comparable {
     func isSatisfied(by snapshot: BridgeSnapshot) -> Bool {
         switch self {
         case .remote: return snapshot.remoteReady
-        // Both grants serve only the key mapping; with it off nothing needs them.
-        case .listen: return !snapshot.keyMappingEnabled || snapshot.inputMonitoringGranted
-        case .inject: return !snapshot.keyMappingEnabled || snapshot.accessibilityGranted
+        case .listen: return snapshot.inputMonitoringGranted
+        case .inject: return snapshot.accessibilityGranted
         case .voiceChannel: return snapshot.voiceChannel == .inUse
         case .tryIt: return snapshot.voiceTestPassed
         case .done: return true

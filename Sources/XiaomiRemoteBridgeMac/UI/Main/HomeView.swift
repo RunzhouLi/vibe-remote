@@ -14,13 +14,9 @@ struct HomeView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            if settings.selectedDeviceProfile == .xiaomiRC003 {
-                remoteCard
-                if model.snapshot.voiceChannel == .inUse {
-                    microphoneSwitch
-                }
-            } else {
-                djiCard
+            remoteCard
+            if model.snapshot.voiceChannel == .inUse {
+                microphoneSwitch
             }
             Spacer(minLength: 0)
         }
@@ -54,19 +50,6 @@ struct HomeView: View {
                 model.fix(step)
             }
             .buttonStyle(PrimaryButtonStyle())
-        }
-    }
-
-    private var djiCard: some View {
-        Group {
-            if model.djiMic2InputDevices.isEmpty {
-                StatusCard(symbol: "xmark.circle.fill", color: Palette.broken, title: "没找到 DJI Mic 2") {
-                    Button("打开声音设置") { model.openSoundInputSettings() }
-                        .buttonStyle(PrimaryButtonStyle())
-                }
-            } else {
-                StatusCard(symbol: "checkmark.circle.fill", color: Palette.ok, title: "可以用了")
-            }
         }
     }
 

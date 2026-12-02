@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Everyday switches as full rows; the technical controls stay folded away
-/// under 诊断.
+/// Everyday switches as full rows; the checkup stays folded away under 诊断.
 struct SettingsTab: View {
     @ObservedObject var model: BridgeAppModel
     @ObservedObject var settings: AppSettings
@@ -34,19 +33,19 @@ struct SettingsTab: View {
                             .padding(.horizontal, 18)
                             .padding(.bottom, 14)
                     }
-                    if settings.selectedDeviceProfile == .xiaomiRC003 {
-                        Divider().padding(.leading, 18)
-                        SwitchRow(title: "遥控器作为电脑麦克风", isOn: settings.voiceDeviceIsSystemInput) {
-                            model.setVoiceDeviceIsSystemInput($0)
-                        }
-                        Divider().padding(.leading, 18)
-                        graceRow
-                        Divider().padding(.leading, 18)
-                        hotKeyRow
-                        Divider().padding(.leading, 18)
-                        SwitchRow(title: "双击 🎤 暂停遥控器", isOn: settings.doubleClickToggleEnabled) {
-                            model.setDoubleClickToggleEnabled($0)
-                        }
+                    Divider().padding(.leading, 18)
+                    SwitchRow(title: "遥控器作为电脑麦克风", isOn: settings.voiceDeviceIsSystemInput) {
+                        model.setVoiceDeviceIsSystemInput($0)
+                    }
+                    Divider().padding(.leading, 18)
+                    gainRow
+                    Divider().padding(.leading, 18)
+                    graceRow
+                    Divider().padding(.leading, 18)
+                    hotKeyRow
+                    Divider().padding(.leading, 18)
+                    SwitchRow(title: "双击 🎤 暂停遥控器", isOn: settings.doubleClickToggleEnabled) {
+                        model.setDoubleClickToggleEnabled($0)
                     }
                 }
                 .card()
@@ -63,6 +62,30 @@ struct SettingsTab: View {
         }
         .onAppear { model.refreshLaunchAtLoginStatus() }
     }
+
+    /// Mic gain in dB behind three plain steps. A value saved by the old slider
+    /// shows as its nearest step.
+    private var gainRow: some View {
+        HStack {
+            Text("遥控器麦克风音量")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(Palette.ink)
+            Spacer()
+            Picker("", selection: Binding(
+                get: { Self.gainChoices.min { abs($0.dB - settings.gainDB) < abs($1.dB - settings.gainDB) }!.dB },
+                set: { settings.gainDB = $0 }
+            )) {
+                ForEach(Self.gainChoices, id: \.dB) { Text($0.title).tag($0.dB) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 56)
+    }
+
+    private static let gainChoices: [(title: String, dB: Double)] = [("小", 4), ("中", 10), ("大", 16)]
 
     /// The remote stops listening at 1 minute; this is how long it waits for
     /// the user to press again and keep talking.

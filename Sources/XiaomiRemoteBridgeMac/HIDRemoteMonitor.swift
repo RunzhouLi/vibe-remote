@@ -58,7 +58,6 @@ private func hidInputReport(
 }
 
 final class HIDRemoteMonitor {
-    private let settings: AppSettings
     private let eventSuppressor = KeyboardEventSuppressor()
     private var manager: IOHIDManager?
     private var lifecycle = RemoteDeviceLifecycle()
@@ -84,26 +83,23 @@ final class HIDRemoteMonitor {
     /// Runtime action gate. When true (bridge runtime disabled) the monitor keeps
     /// reading the device and still parses the voice-key edge (so the double-click
     /// detector can restore the bridge), but injects no keyboard/mouse/system
-    /// actions and runs no repeats. Independent of `customMappingEnabled`, which
-    /// governs whether the monitor reads at all.
+    /// actions and runs no repeats.
     private var actionsSuppressed = false
     private(set) var status = "按键映射未启用"
     var onStatus: ((String) -> Void)?
-    /// Emits the RC003 microphone (F5) key edge so the local-mic arbiter has a
-    /// reliable remote-source pre-marker while custom mapping is ON (this monitor
-    /// already reads the device in that case). Never consumes or alters keys.
+    /// Emits the RC003 microphone (F5) key edge for the double-click and the
+    /// voice-binding reconcile. Never consumes or alters keys.
     var onVoiceKeyEdge: ((RemoteEventEdge) -> Void)?
     /// Fired SYNCHRONOUSLY, on the main run loop, immediately BEFORE every forced
     /// balancing `.up` and on every adopted-device generation change — even when
     /// reader health does not flip (e.g. a present-device removal keeps the watcher
     /// healthy). The coordinator resets only the double-click detector here so a
     /// synthetic `.up` cannot complete an in-flight double-click; the balancing
-    /// `.up` that follows still reaches the local-mic arbiter.
+    /// `.up` that follows still releases the held key.
     var onGestureInvalidate: (() -> Void)?
     /// Fired on the main run loop whenever this monitor starts or stops actually
     /// reading the RC003 device, so the coordinator can re-select the single F5
-    /// reader (HID monitor vs. standalone fallback) by real health instead of the
-    /// `customMappingEnabled` checkbox.
+    /// reader (HID monitor vs. standalone fallback) by real health.
     var onReaderHealthChange: (() -> Void)?
     /// Final live-system mapping audit immediately before adopting a matching
     /// device. This closes the race where the IOHID service appears after the
@@ -161,10 +157,6 @@ final class HIDRemoteMonitor {
         AppLogger.shared.write("HID ACTIONS suppressed")
     }
 
-    init(settings: AppSettings) {
-        self.settings = settings
-    }
-
     static var inputMonitoringAccess: IOHIDAccessType {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
     }
@@ -188,17 +180,12 @@ final class HIDRemoteMonitor {
             reconfiguring = false
             syncReaderHealth()
         }
-        guard settings.customMappingEnabled else {
-            updateStatus("按键由 macOS 原生处理")
-            return
-        }
         let inputGranted = Self.isInputMonitoringGranted
         let accessibilityGranted = KeyboardInjector.isAccessibilityTrusted
         AppLogger.shared.write(
             "HID PERMISSIONS input=\(inputGranted) accessibility=\(accessibilityGranted)"
         )
         guard HIDPermissionGate.canMonitor(
-            mappingEnabled: settings.customMappingEnabled,
             inputMonitoringGranted: inputGranted,
             accessibilityGranted: accessibilityGranted
         ) else {
@@ -386,7 +373,7 @@ final class HIDRemoteMonitor {
     }
 
     fileprivate func handleReport(reportID: UInt32, data: Data, generation: UInt64) {
-        guard manager != nil, settings.customMappingEnabled else { return }
+        guard manager != nil else { return }
         // Reject a report whose device has since been removed or superseded: its
         // generation is no longer the present one. This is what stops a late report
         // from re-arming a key after a removal already balanced it with an `.up`.

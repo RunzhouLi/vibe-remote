@@ -17,10 +17,6 @@ struct KeysView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            if !settings.customMappingEnabled {
-                SwitchRow(title: "使用这些按键", isOn: false) { model.setCustomMappingEnabled($0) }
-                    .card()
-            }
             HStack(alignment: .top, spacing: 24) {
                 RemotePhoto(
                     variant: settings.xiaomiRemoteVariant,

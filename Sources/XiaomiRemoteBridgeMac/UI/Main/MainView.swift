@@ -30,14 +30,10 @@ struct MainView: View {
         self.openSetup = openSetup
     }
 
-    private var tabs: [Tab] {
-        settings.selectedDeviceProfile == .xiaomiRC003 ? Tab.allCases : [.home, .settings]
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                ForEach(tabs, id: \.self) { item in
+                ForEach(Tab.allCases, id: \.self) { item in
                     Button { tab = item } label: {
                         Text(item.title)
                             .font(.system(size: 16, weight: .semibold))
@@ -55,7 +51,7 @@ struct MainView: View {
             .padding(.bottom, 20)
 
             Group {
-                switch tabs.contains(tab) ? tab : .home {
+                switch tab {
                 case .home: HomeView(model: model, openSetup: openSetup)
                 case .keys: KeysView(model: model)
                 case .settings: SettingsTab(model: model)

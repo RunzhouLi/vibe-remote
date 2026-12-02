@@ -118,9 +118,8 @@ enum RemoteVoiceFunctionMappingPolicy {
 
     // The raw keyboard usage (0x3e) that the RC003 microphone button reports in
     // its HID input report — the low 16 bits of `remoteVoiceKey.source`. Reading
-    // this edge directly from the RC003 device is the reliable "remote source"
-    // pre-marker that gates the local microphone, independent of the ATVV BLE
-    // timing and independent of `customMappingEnabled`.
+    // this edge directly from the RC003 device is independent of the ATVV BLE
+    // timing.
     static let remoteVoiceKeyUsage: UInt16 = 0x003E
 
     static func applying(to existing: [HIDUsageMapping]) -> [HIDUsageMapping] {

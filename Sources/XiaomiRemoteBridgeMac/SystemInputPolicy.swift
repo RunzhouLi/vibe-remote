@@ -24,24 +24,6 @@ enum SystemInputPolicy {
         )
     }
 
-    /// What the local Fn microphone captures when it follows the system default.
-    /// Capturing the voice device would feed its own output back into it.
-    static func localMicInput(
-        defaultUID: String?,
-        voiceUID: String,
-        fallbackUID: String,
-        availableUIDs: Set<String>,
-        builtInUID: String?
-    ) -> String? {
-        guard defaultUID == voiceUID else { return defaultUID }
-        return nonVoiceInput(
-            voiceUID: voiceUID,
-            fallbackUID: fallbackUID,
-            availableUIDs: availableUIDs,
-            builtInUID: builtInUID
-        )
-    }
-
     private static func nonVoiceInput(
         voiceUID: String,
         fallbackUID: String,

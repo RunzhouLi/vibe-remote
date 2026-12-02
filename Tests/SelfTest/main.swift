@@ -69,25 +69,6 @@ check(
         ) == nil,
     "input toggle leaves the voice device for the fallback, else the built-in mic, never the voice device itself"
 )
-check(
-    SystemInputPolicy.localMicInput(
-        defaultUID: voiceUID, voiceUID: voiceUID, fallbackUID: "USBMic", availableUIDs: allInputs, builtInUID: "BuiltInMic"
-    ) == "USBMic" &&
-        SystemInputPolicy.localMicInput(
-            defaultUID: voiceUID, voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
-        ) == "BuiltInMic" &&
-        SystemInputPolicy.localMicInput(
-            defaultUID: "USBMic", voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
-        ) == "USBMic" &&
-        AudioLoopGuard.rejection(
-            resolvedInputUID: SystemInputPolicy.localMicInput(
-                defaultUID: voiceUID, voiceUID: voiceUID, fallbackUID: "", availableUIDs: allInputs, builtInUID: "BuiltInMic"
-            ),
-            outputUID: voiceUID
-        ) == nil,
-    "local Fn mic following the system default never captures the voice device it feeds"
-)
-
 let versionOne = ATVVCapabilities.parse(Data([0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78]))
 check(
     versionOne?.version == 0x0100 &&
@@ -403,17 +384,14 @@ check(
 )
 check(
     !HIDPermissionGate.canMonitor(
-        mappingEnabled: true,
         inputMonitoringGranted: false,
         accessibilityGranted: true
     ) &&
         !HIDPermissionGate.canMonitor(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: false
         ) &&
         HIDPermissionGate.canMonitor(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: true
         ),
@@ -422,26 +400,18 @@ check(
 
 check(
     HIDPermissionGate.nextPermissionRequest(
-        mappingEnabled: false,
         inputMonitoringGranted: false,
         accessibilityGranted: false
-    ) == .none &&
+    ) == .inputMonitoring &&
         HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: true,
-            inputMonitoringGranted: false,
-            accessibilityGranted: false
-        ) == .inputMonitoring &&
-        HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: false
         ) == .accessibility &&
         HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: true
         ) == .none,
-    "HID permission requests are sequential and opt-in"
+    "HID permission requests are sequential"
 )
 
 var voiceFunctionKeyLatch = VoiceFunctionKeyLatch()
@@ -514,43 +484,6 @@ check(
     HIDUsageMapping(property: RemoteVoiceFunctionMappingPolicy.remoteVoiceKey.property) ==
         RemoteVoiceFunctionMappingPolicy.remoteVoiceKey,
     "RC003 hardware voice mapping property round-trips"
-)
-
-check(
-    TestToneGenerator.samples(sampleRate: 16_000).count == 16_000 &&
-        TestToneGenerator.samples(sampleRate: 8_000).count == 8_000 &&
-        TestToneGenerator.samples(sampleRate: 0).isEmpty &&
-        TestToneGenerator.samples(sampleRate: -1).isEmpty,
-    "test tone sample count follows duration and sample rate"
-)
-check(
-    TestToneGenerator.duration >= 0.8 && TestToneGenerator.duration <= 1.2,
-    "test tone duration stays close to 1 second"
-)
-check(
-    TestToneGenerator.frequency >= 200 && TestToneGenerator.frequency <= 2_000,
-    "test tone frequency stays in an audible mid-range"
-)
-check(
-    TestToneGenerator.amplitude > 0 && TestToneGenerator.amplitude <= 0.2,
-    "test tone amplitude stays low volume"
-)
-let toneSamples = TestToneGenerator.samples(sampleRate: 16_000)
-let toneLimit = Int((Double(Int16.max) * TestToneGenerator.amplitude).rounded()) + 1
-check(
-    toneSamples.allSatisfy { abs(Int($0)) <= toneLimit },
-    "test tone samples never exceed the low-volume safety limit"
-)
-check(
-    !TestToneGate.canPlay(hasSelectedDevice: false, isStreaming: false, isPlaying: false) &&
-        !TestToneGate.canPlay(hasSelectedDevice: true, isStreaming: true, isPlaying: false) &&
-        !TestToneGate.canPlay(hasSelectedDevice: false, isStreaming: true, isPlaying: false) &&
-        !TestToneGate.canPlay(hasSelectedDevice: true, isStreaming: false, isPlaying: true) &&
-        !TestToneGate.canPlay(hasSelectedDevice: true, isStreaming: true, isPlaying: true) &&
-        !TestToneGate.canPlay(hasSelectedDevice: false, isStreaming: false, isPlaying: true) &&
-        !TestToneGate.canPlay(hasSelectedDevice: false, isStreaming: true, isPlaying: true) &&
-        TestToneGate.canPlay(hasSelectedDevice: true, isStreaming: false, isPlaying: false),
-    "test tone safety gate rejects missing device, active RC003 voice stream, or in-flight playback"
 )
 
 var diagnosticsTime: UInt64 = 0
@@ -805,21 +738,6 @@ check(
         XiaomiRemoteVariant.detected(fromModelNumber: "") == nil,
     "unknown or missing Xiaomi model numbers fail closed instead of reusing a persisted variant"
 )
-check(
-    MicrophoneAuthorization.denied.statusText(featureEnabled: false)
-        == "未启用（无需麦克风权限）" &&
-        MicrophoneAuthorization.denied.statusText(featureEnabled: true)
-            == "已拒绝（请在系统设置中开启）" &&
-        MicrophoneAuthorization.authorized.statusText(featureEnabled: true) == "已授权",
-    "Mac Fn microphone permission text distinguishes disabled feature from TCC denial"
-)
-check(
-    MicrophonePermissionNextStep.resolve(for: .notDetermined) == .requestAccess &&
-        MicrophonePermissionNextStep.resolve(for: .authorized) == .openSystemSettings &&
-        MicrophonePermissionNextStep.resolve(for: .denied) == .openSystemSettings &&
-        MicrophonePermissionNextStep.resolve(for: .restricted) == .openSystemSettings,
-    "Mac Fn microphone permission button requests once and opens Settings for every decided state"
-)
 do {
     let suiteName = "XiaomiRemoteBridgeMacSelfTest.claudeSeed.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
@@ -860,24 +778,21 @@ if let defaults = UserDefaults(suiteName: suiteName) {
     let settings = AppSettings(defaults: defaults)
     check(
         settings.bindingLayers == .defaults &&
-            settings.customMappingEnabled &&
             settings.voiceDeviceIsSystemInput &&
             settings.fallbackInputUID.isEmpty &&
             settings.inputToggleHotKey == KeyChord(keyCode: 46, keyLabel: "M", modifiers: [.control, .option]) &&
-            settings.selectedDeviceProfile == .xiaomiRC003 &&
             settings.xiaomiRemoteVariant == .rc003Pro &&
-            settings.localFnMicEnabled &&
+            settings.gainDB == 10 &&
             settings.launchAtLoginEnabled,
-        "fresh settings start from the layered defaults with custom mapping on"
+        "fresh settings start from the layered defaults"
     )
     check(settings.voiceContinuationGrace == 30, "a 60 s voice cut waits 30 s for a fresh press by default")
     settings.voiceContinuationGrace = 60
     check(AppSettings(defaults: defaults).voiceContinuationGrace == 60, "the chosen continuation wait persists")
     defaults.set(7.0, forKey: "voiceContinuationGrace")
     check(AppSettings(defaults: defaults).voiceContinuationGrace == 30, "an off-menu continuation wait falls back to 30 s")
-    settings.selectedDeviceProfile = .djiMic2
     settings.xiaomiRemoteVariant = .arn9
-    settings.localFnMicEnabled = false
+    settings.gainDB = 16
     settings.launchAtLoginEnabled = false
     settings.inputToggleHotKey = nil
     settings.fallbackInputUID = "USBMic"
@@ -885,13 +800,11 @@ if let defaults = UserDefaults(suiteName: suiteName) {
     check(
         reloaded.inputToggleHotKey == nil &&
             reloaded.fallbackInputUID == "USBMic" &&
-            reloaded.selectedDeviceProfile == .djiMic2 &&
             reloaded.xiaomiRemoteVariant == .arn9 &&
             !reloaded.xiaomiRemoteVariant.mappableButtons.contains(.tv) &&
-            !reloaded.localFnMicEnabled &&
-            !reloaded.launchAtLoginEnabled &&
-            MacDeviceProfile.allCases == [.xiaomiRC003, .djiMic2],
-        "Mac device selector, login-start, fallback input, and a cleared input hotkey persist"
+            reloaded.gainDB == 16 &&
+            !reloaded.launchAtLoginEnabled,
+        "remote variant, mic volume, login-start, fallback input, and a cleared input hotkey persist"
     )
     defaults.removePersistentDomain(forName: suiteName)
 } else {
@@ -1389,240 +1302,7 @@ do {
     )
 }
 
-// MARK: Local Mac-keyboard Fn microphone arbitration
-
-var localArbiter = LocalMicArbiter()
-_ = localArbiter.handle(.setEnabled(true))
-_ = localArbiter.handle(.setReady(true))
-let localStart = localArbiter.handle(.physicalFnDown)
-let localStartDuplicate = localArbiter.handle(.physicalFnDown)
-let localStop = localArbiter.handle(.physicalFnUp)
-let localStopDuplicate = localArbiter.handle(.physicalFnUp)
-check(
-    localStart == .startCapture &&
-        localStartDuplicate == .none &&
-        localStop == .stopCapture &&
-        localStopDuplicate == .none &&
-        !localArbiter.capturing,
-    "local mic arbiter emits one start/stop per Fn press and ignores duplicate edges"
-)
-
-var preemptArbiter = LocalMicArbiter()
-_ = preemptArbiter.handle(.setEnabled(true))
-_ = preemptArbiter.handle(.setReady(true))
-let preemptStart = preemptArbiter.handle(.physicalFnDown)
-let preemptStop = preemptArbiter.handle(.remoteVoiceStart)
-let residualRemoteStop = preemptArbiter.handle(.remoteVoiceStop)
-let residualFnStillNoCapture = !preemptArbiter.capturing
-let preemptFnUp = preemptArbiter.handle(.physicalFnUp)
-check(
-    preemptStart == .startCapture &&
-        preemptStop == .stopCapture &&
-        residualRemoteStop == .none &&
-        residualFnStillNoCapture &&
-        preemptFnUp == .none,
-    "local mic arbiter: RC003 preempts and a residual Fn never restarts the local mic"
-)
-
-var remoteFirstArbiter = LocalMicArbiter()
-_ = remoteFirstArbiter.handle(.setEnabled(true))
-_ = remoteFirstArbiter.handle(.setReady(true))
-_ = remoteFirstArbiter.handle(.remoteVoiceStart)
-let downDuringRemote = remoteFirstArbiter.handle(.physicalFnDown)
-let remoteEnded = remoteFirstArbiter.handle(.remoteVoiceStop)
-let upDuringRemoteHold = remoteFirstArbiter.handle(.physicalFnUp)
-let freshDownAfterRemote = remoteFirstArbiter.handle(.physicalFnDown)
-check(
-    downDuringRemote == .none &&
-        remoteEnded == .none &&
-        upDuringRemoteHold == .none &&
-        freshDownAfterRemote == .startCapture,
-    "local mic arbiter never captures while RC003 is active; a fresh Fn press afterwards works"
-)
-
-var midHoldArbiter = LocalMicArbiter()
-let downBeforeReady = midHoldArbiter.handle(.physicalFnDown)
-_ = midHoldArbiter.handle(.setEnabled(true))
-_ = midHoldArbiter.handle(.setReady(true))
-let noAutoStartMidHold = !midHoldArbiter.capturing
-let releaseAfterReady = midHoldArbiter.handle(.physicalFnUp)
-let freshPressStart = midHoldArbiter.handle(.physicalFnDown)
-check(
-    downBeforeReady == .none &&
-        noAutoStartMidHold &&
-        releaseAfterReady == .none &&
-        freshPressStart == .startCapture,
-    "local mic arbiter does not auto-start when it becomes ready mid-hold; a fresh press is required"
-)
-
-var disableArbiter = LocalMicArbiter()
-_ = disableArbiter.handle(.setEnabled(true))
-_ = disableArbiter.handle(.setReady(true))
-_ = disableArbiter.handle(.physicalFnDown)
-let disableStop = disableArbiter.handle(.setEnabled(false))
-var revokeArbiter = LocalMicArbiter()
-_ = revokeArbiter.handle(.setEnabled(true))
-_ = revokeArbiter.handle(.setReady(true))
-_ = revokeArbiter.handle(.physicalFnDown)
-let revokeStop = revokeArbiter.handle(.setReady(false))
-var teardownArbiter = LocalMicArbiter()
-_ = teardownArbiter.handle(.setEnabled(true))
-_ = teardownArbiter.handle(.setReady(true))
-_ = teardownArbiter.handle(.physicalFnDown)
-let teardownStop = teardownArbiter.handle(.teardown)
-check(
-    disableStop == .stopCapture &&
-        revokeStop == .stopCapture &&
-        teardownStop == .stopCapture &&
-        !teardownArbiter.capturing &&
-        !teardownArbiter.fnHeld &&
-        !teardownArbiter.remoteActive,
-    "local mic arbiter fails closed on disable, lost readiness, and teardown"
-)
-
-var lifecycleArbiter = LocalMicArbiter()
-_ = lifecycleArbiter.handle(.setEnabled(true))
-_ = lifecycleArbiter.handle(.setReady(true))
-let lifecycleCommands: [LocalMicCommand] = [
-    lifecycleArbiter.handle(.physicalFnDown),   // round 1: physical Fn talk -> start
-    lifecycleArbiter.handle(.physicalFnUp),     // -> stop
-    lifecycleArbiter.handle(.physicalFnDown),   // round 2: RC003 hardware Fn races ahead -> start
-    lifecycleArbiter.handle(.remoteVoiceStart), // -> preempt stop
-    lifecycleArbiter.handle(.remoteVoiceStop),  // -> none (no restart on residual Fn)
-    lifecycleArbiter.handle(.physicalFnUp),     // -> none
-    lifecycleArbiter.handle(.physicalFnDown),   // round 3: physical Fn talk -> start
-    lifecycleArbiter.handle(.physicalFnUp),     // -> stop
-]
-check(
-    lifecycleCommands == [
-        .startCapture, .stopCapture,
-        .startCapture, .stopCapture, .none, .none,
-        .startCapture, .stopCapture,
-    ] &&
-        !lifecycleArbiter.capturing &&
-        !lifecycleArbiter.fnHeld &&
-        !lifecycleArbiter.remoteActive,
-    "local mic arbiter keeps interleaved physical Fn and RC003 rounds mutually exclusive and ends clean"
-)
-
-var fnTracker = FunctionKeyFlagTracker()
-let fnPress = fnTracker.update(functionFlagActive: true)
-let fnPressDuplicate = fnTracker.update(functionFlagActive: true)
-let fnRelease = fnTracker.update(functionFlagActive: false)
-let fnReleaseDuplicate = fnTracker.update(functionFlagActive: false)
-check(
-    fnPress == .press &&
-        fnPressDuplicate == nil &&
-        fnRelease == .release &&
-        fnReleaseDuplicate == nil &&
-        !fnTracker.isDown,
-    "function key flag tracker debounces duplicate flagsChanged samples"
-)
-
-check(
-    AudioLoopGuard.rejection(resolvedInputUID: "BuiltInMic", outputUID: "BlackHole2ch") == nil &&
-        AudioLoopGuard.rejection(resolvedInputUID: "BlackHole2ch", outputUID: "BlackHole2ch") == .sameDevice &&
-        AudioLoopGuard.rejection(resolvedInputUID: nil, outputUID: "BlackHole2ch") == .noInput &&
-        AudioLoopGuard.rejection(resolvedInputUID: "", outputUID: "BlackHole2ch") == .noInput &&
-        AudioLoopGuard.rejection(resolvedInputUID: "BuiltInMic", outputUID: "") == .noOutput,
-    "audio loop guard rejects same-device feedback and missing endpoints"
-)
-
-check(
-    LocalMicGain.apply([], gainDB: 6) == [] &&
-        LocalMicGain.apply([100, -100], gainDB: 0) == [100, -100] &&
-        LocalMicGain.apply([20_000], gainDB: 24) == [Int16.max] &&
-        LocalMicGain.apply([-20_000], gainDB: 24) == [Int16.min] &&
-        LocalMicGain.apply([100], gainDB: .infinity) == [100],
-    "local mic gain scales, clamps, and treats non-finite gain as unity"
-)
-
-// MARK: RC003 HID microphone-key pre-marker (P1)
-
-var sourceGateArbiter = LocalMicArbiter()
-_ = sourceGateArbiter.handle(.setEnabled(true))
-_ = sourceGateArbiter.handle(.setReady(true))
-// The RC003 F5 HID edge is observed before the remapped Fn edge arrives.
-let sourceMarked = sourceGateArbiter.handle(.remoteSourceDown)
-let fnDownAfterSource = sourceGateArbiter.handle(.physicalFnDown)
-let sourceReleased = sourceGateArbiter.handle(.remoteSourceUp)
-let fnUpAfterSource = sourceGateArbiter.handle(.physicalFnUp)
-check(
-    sourceMarked == .none &&
-        fnDownAfterSource == .none &&
-        sourceReleased == .none &&
-        fnUpAfterSource == .none &&
-        !sourceGateArbiter.capturing,
-    "local mic arbiter: an RC003 F5 pre-marker makes the remote Fn edge never start the local mic"
-)
-
-var sourcePreemptArbiter = LocalMicArbiter()
-_ = sourcePreemptArbiter.handle(.setEnabled(true))
-_ = sourcePreemptArbiter.handle(.setReady(true))
-let sourcePreemptStart = sourcePreemptArbiter.handle(.physicalFnDown)  // built-in Fn -> start
-let sourcePreemptStop = sourcePreemptArbiter.handle(.remoteSourceDown) // RC003 key -> preempt
-let sourcePreemptResidual = sourcePreemptArbiter.handle(.remoteSourceUp)
-let sourcePreemptNoRestart = !sourcePreemptArbiter.capturing
-let sourcePreemptFnUp = sourcePreemptArbiter.handle(.physicalFnUp)
-check(
-    sourcePreemptStart == .startCapture &&
-        sourcePreemptStop == .stopCapture &&
-        sourcePreemptResidual == .none &&
-        sourcePreemptNoRestart &&
-        sourcePreemptFnUp == .none,
-    "local mic arbiter: a late RC003 F5 edge preempts the local mic and a residual Fn does not restart it"
-)
-
-// MARK: Fn-monitor disruption fails closed and requires a fresh cycle (P2)
-
-var disruptArbiter = LocalMicArbiter()
-_ = disruptArbiter.handle(.setEnabled(true))
-_ = disruptArbiter.handle(.setReady(true))
-let disruptStart = disruptArbiter.handle(.physicalFnDown)
-let disruptStop = disruptArbiter.handle(.functionMonitorDisrupted)
-let disruptFnHeldCleared = !disruptArbiter.fnHeld
-let disruptStaleUp = disruptArbiter.handle(.physicalFnUp)      // stale release swallowed
-let disruptFreshStart = disruptArbiter.handle(.physicalFnDown) // new full cycle works
-check(
-    disruptStart == .startCapture &&
-        disruptStop == .stopCapture &&
-        disruptFnHeldCleared &&
-        disruptStaleUp == .none &&
-        disruptFreshStart == .startCapture,
-    "local mic arbiter: an Fn-monitor disruption stops capture, clears the held state, and requires a fresh press"
-)
-
-// MARK: Disable clears fnHeld so a re-enable is not swallowed (P2 fnHeld resync)
-
-var resyncArbiter = LocalMicArbiter()
-_ = resyncArbiter.handle(.setEnabled(true))
-_ = resyncArbiter.handle(.setReady(true))
-_ = resyncArbiter.handle(.physicalFnDown)            // capturing, fnHeld = true
-let resyncDisable = resyncArbiter.handle(.setEnabled(false))
-let resyncFnHeldCleared = !resyncArbiter.fnHeld
-_ = resyncArbiter.handle(.setEnabled(true))
-_ = resyncArbiter.handle(.setReady(true))
-let resyncFreshStart = resyncArbiter.handle(.physicalFnDown) // first cycle after re-enable
-check(
-    resyncDisable == .stopCapture &&
-        resyncFnHeldCleared &&
-        resyncFreshStart == .startCapture,
-    "local mic arbiter: disabling clears the held Fn so the first key cycle after re-enable is not swallowed"
-)
-
-// A stale RC003 source held at disable time must not block a later fresh press.
-var sourceResyncArbiter = LocalMicArbiter()
-_ = sourceResyncArbiter.handle(.setEnabled(true))
-_ = sourceResyncArbiter.handle(.setReady(true))
-_ = sourceResyncArbiter.handle(.remoteSourceDown)    // RC003 key still down
-_ = sourceResyncArbiter.handle(.setEnabled(false))   // observer stops; up edge never comes
-_ = sourceResyncArbiter.handle(.setEnabled(true))
-_ = sourceResyncArbiter.handle(.setReady(true))
-let sourceResyncStart = sourceResyncArbiter.handle(.physicalFnDown)
-check(
-    sourceResyncStart == .startCapture && !sourceResyncArbiter.remoteSourceActive,
-    "local mic arbiter: disabling clears a stale RC003 source marker so it cannot block a later capture"
-)
+// MARK: RC003 voice-key edge and F5 reader selection
 
 var voiceKeyTracker = RemoteVoiceKeyTracker()
 let voiceKeyDown = voiceKeyTracker.update(usages: Set([0x28, RemoteVoiceFunctionMappingPolicy.remoteVoiceKeyUsage]))
@@ -1638,158 +1318,14 @@ check(
     "RC003 voice-key tracker debounces the F5 usage into one down/up edge"
 )
 
-// MARK: Session token drops stale local PCM after preempt/stop (P4)
-
-var sampleRouter = LocalMicSampleRouter()
-let firstSession = sampleRouter.begin()
-let firstAccepted = sampleRouter.accepts(firstSession)
-sampleRouter.invalidate()                 // preempt / stop
-let staleAfterInvalidate = sampleRouter.accepts(firstSession)
-let secondSession = sampleRouter.begin()  // new capture
-let firstRejectedAfterRestart = sampleRouter.accepts(firstSession)
-let secondAccepted = sampleRouter.accepts(secondSession)
+// The double-click needs an F5 reader; the HID monitor supplies it while it is
+// actually reading, otherwise the standalone observer fills in. Never both.
 check(
-    firstAccepted &&
-        !staleAfterInvalidate &&
-        firstSession != secondSession &&
-        !firstRejectedAfterRestart &&
-        secondAccepted,
-    "local mic sample router drops a preempted session's late samples and only accepts the active token"
-)
-
-// MARK: Unified readiness / liveness gate (P3)
-
-let idleLivenessDecisions = (0..<10_000).map { _ in
-    LocalMicLivenessPolicy.shouldRun(enabled: true, isCapturing: false)
-}
-check(
-    idleLivenessDecisions.allSatisfy { !$0 } &&
-        LocalMicLivenessPolicy.shouldRun(enabled: true, isCapturing: true) &&
-        !LocalMicLivenessPolicy.shouldRun(enabled: false, isCapturing: true),
-    "local mic default-on idle state schedules no liveness polling; only active capture does"
-)
-
-check(
-    LocalMicGate.block(
-        enabled: true, micAuthorized: true, fnMonitorRunning: true,
-        remoteSourceReaderReady: true,
-        outputRunning: true, outputUID: "BlackHole2ch",
-        resolvedInputUID: "BuiltInMic", captureEngineHealthy: true
-    ) == nil &&
-        LocalMicGate.block(
-            enabled: false, micAuthorized: true, fnMonitorRunning: true,
-            remoteSourceReaderReady: true,
-            outputRunning: true, outputUID: "BlackHole2ch",
-            resolvedInputUID: "BuiltInMic", captureEngineHealthy: true
-        ) == .disabled &&
-        LocalMicGate.block(
-            enabled: true, micAuthorized: false, fnMonitorRunning: true,
-            remoteSourceReaderReady: true,
-            outputRunning: true, outputUID: "BlackHole2ch",
-            resolvedInputUID: "BuiltInMic", captureEngineHealthy: true
-        ) == .micPermission &&
-        LocalMicGate.block(
-            enabled: true, micAuthorized: true, fnMonitorRunning: false,
-            remoteSourceReaderReady: true,
-            outputRunning: true, outputUID: "BlackHole2ch",
-            resolvedInputUID: "BuiltInMic", captureEngineHealthy: true
-        ) == .fnMonitor &&
-        LocalMicGate.block(
-            enabled: true, micAuthorized: true, fnMonitorRunning: true,
-            remoteSourceReaderReady: true,
-            outputRunning: false, outputUID: "BlackHole2ch",
-            resolvedInputUID: "BuiltInMic", captureEngineHealthy: true
-        ) == .outputMissing &&
-        LocalMicGate.block(
-            enabled: true, micAuthorized: true, fnMonitorRunning: true,
-            remoteSourceReaderReady: true,
-            outputRunning: true, outputUID: "BlackHole2ch",
-            resolvedInputUID: nil, captureEngineHealthy: true
-        ) == .inputMissing &&
-        LocalMicGate.block(
-            enabled: true, micAuthorized: true, fnMonitorRunning: true,
-            remoteSourceReaderReady: true,
-            outputRunning: true, outputUID: "BlackHole2ch",
-            resolvedInputUID: "BlackHole2ch", captureEngineHealthy: true
-        ) == .sameDevice &&
-        LocalMicGate.block(
-            enabled: true, micAuthorized: true, fnMonitorRunning: true,
-            remoteSourceReaderReady: true,
-            outputRunning: true, outputUID: "BlackHole2ch",
-            resolvedInputUID: "BuiltInMic", captureEngineHealthy: false
-        ) == .captureEngine,
-    "local mic gate blocks disabled, unpermitted, monitor-down, missing/looping devices, and a dead engine"
-)
-
-// MARK: No healthy RC003 F5 reader -> fail closed (round 3, blocking item 1)
-
-check(
-    LocalMicGate.block(
-        enabled: true, micAuthorized: true, fnMonitorRunning: true,
-        remoteSourceReaderReady: false,
-        outputRunning: true, outputUID: "BlackHole2ch",
-        resolvedInputUID: "BuiltInMic", captureEngineHealthy: true
-    ) == .remoteReader,
-    "local mic gate fails closed with no healthy RC003 F5 reader (physical Fn refused)"
-)
-
-// A missing reader is caught before output/input/engine, so it cannot be masked
-// by a simultaneously-ready output — the remote-source guarantee comes first.
-check(
-    LocalMicGate.block(
-        enabled: true, micAuthorized: true, fnMonitorRunning: true,
-        remoteSourceReaderReady: false,
-        outputRunning: true, outputUID: "BlackHole2ch",
-        resolvedInputUID: "BlackHole2ch", captureEngineHealthy: false
-    ) == .remoteReader,
-    "local mic gate reports the missing reader ahead of same-device / dead-engine reasons"
-)
-
-// MARK: RC003 F5 reader selection by real HID health, not the mapping checkbox
-// (round 3, blocking item 1)
-
-// Feature off: no reader is selected regardless of HID health.
-check(
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: false, hidMonitorReading: false) == RemoteSourceReader.none &&
-        RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: false, hidMonitorReading: true) == RemoteSourceReader.none,
-    "RC003 reader policy selects no reader while the compatibility feature is off"
-)
-
-// Custom mapping ON and HID monitor actually reading -> only the HID monitor.
-check(
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: true, hidMonitorReading: true) == .hidMonitor &&
-        RemoteSourceReaderPolicy.readerReady(target: .hidMonitor, hidMonitorReading: true, standaloneHealthy: false),
-    "RC003 reader policy uses only the HID monitor when it is actually reading"
-)
-
-// First install without Accessibility / runtime revocation / HID open failure:
-// the HID monitor is not reading even though the user wants mapping, so the
-// standalone non-seize observer is the fallback.
-check(
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: true, hidMonitorReading: false) == .standalone &&
-        RemoteSourceReaderPolicy.readerReady(target: .standalone, hidMonitorReading: false, standaloneHealthy: true),
-    "RC003 reader policy falls back to the standalone observer when the HID monitor is not reading"
-)
-
-// Neither reader healthy -> not ready -> the bridge must fail closed. A standalone
-// target that is observing but unhealthy (match failure / revoke) is NOT ready.
-check(
-    !RemoteSourceReaderPolicy.readerReady(target: .standalone, hidMonitorReading: false, standaloneHealthy: false) &&
-        !RemoteSourceReaderPolicy.readerReady(target: RemoteSourceReader.none, hidMonitorReading: false, standaloneHealthy: false),
-    "RC003 reader policy reports not-ready (fail closed) when no reader is healthy"
-)
-
-// At most one actual reader: across the full (enabled, hidReading) matrix the
-// HID monitor and the standalone observer are never both selected.
-let readerMatrix: [RemoteSourceReader] = [
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: false, hidMonitorReading: false),
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: false, hidMonitorReading: true),
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: true, hidMonitorReading: false),
-    RemoteSourceReaderPolicy.targetReader(localFnMicEnabled: true, hidMonitorReading: true),
-]
-check(
-    readerMatrix == [.none, RemoteSourceReader.none, .standalone, .hidMonitor],
-    "RC003 reader policy selects at most one reader (HID and standalone are never both active)"
+    RemoteSourceReaderPolicy.targetReader(doubleClickEnabled: false, hidMonitorReading: false) == RemoteSourceReader.none &&
+        RemoteSourceReaderPolicy.targetReader(doubleClickEnabled: false, hidMonitorReading: true) == RemoteSourceReader.none &&
+        RemoteSourceReaderPolicy.targetReader(doubleClickEnabled: true, hidMonitorReading: false) == .standalone &&
+        RemoteSourceReaderPolicy.targetReader(doubleClickEnabled: true, hidMonitorReading: true) == .hidMonitor,
+    "RC003 reader policy selects at most one reader, by real HID health"
 )
 
 // MARK: Balanced F5 release on stop / switch / device removal (round 3, item 2)
@@ -1808,23 +1344,6 @@ check(
         releaseClearedState &&
         secondReleaseNoEdge == nil,
     "RC003 voice-key tracker emits one balancing .up on release and none when not held"
-)
-
-// End-to-end at the arbiter: a stuck-down remote source, once balanced by that
-// .up, no longer suppresses a fresh physical Fn press.
-var switchArbiter = LocalMicArbiter()
-_ = switchArbiter.handle(.setEnabled(true))
-_ = switchArbiter.handle(.setReady(true))
-_ = switchArbiter.handle(.remoteSourceDown)          // RC003 F5 held on reader A
-let suppressedWhileHeld = switchArbiter.handle(.physicalFnDown)
-_ = switchArbiter.handle(.physicalFnUp)
-_ = switchArbiter.handle(.remoteSourceUp)            // reader stop / removal emits balancing .up
-let freshAfterBalancedRelease = switchArbiter.handle(.physicalFnDown)
-check(
-    suppressedWhileHeld == .none &&
-        freshAfterBalancedRelease == .startCapture &&
-        !switchArbiter.remoteSourceActive,
-    "balanced .up clears remoteSourceActive so a later physical Fn is no longer suppressed"
 )
 
 // MARK: RC003 HID device lifecycle / presence / generation (round 4)
@@ -1960,8 +1479,7 @@ check(
 // `StandaloneReaderHealth` is the exact type `RemoteVoiceKeyMonitor` runs, so
 // these deterministic checks exercise the real health state machine — separating
 // "observing" (the watcher is open) from "healthy" (safe to trust as the F5
-// pre-marker) — not hand-fed booleans. They pair with the reader policy above,
-// which turns `isHealthy` into `readerReady`.
+// edge source) — not hand-fed booleans.
 
 // No device: an open pipeline is an observing, healthy watcher (Apple
 // IOHIDManagerOpen semantics) with no generation.
@@ -1978,23 +1496,16 @@ check(
 )
 
 // Match failure -> observing stays TRUE (so the coordinator will NOT restart it
-// in a loop) but healthy is FALSE, so the reader-policy readerReady is false and
-// the local mic path fails closed.
+// in a loop) but healthy is FALSE.
 var healthMatchFailure = StandaloneReaderHealth()
 healthMatchFailure.opened()
 let matchFailureOutcome = healthMatchFailure.matched(openSucceeded: false)
-let policyReadyOnUnreadable = RemoteSourceReaderPolicy.readerReady(
-    target: .standalone,
-    hidMonitorReading: false,
-    standaloneHealthy: healthMatchFailure.isHealthy
-)
 check(
     matchFailureOutcome == .unreadable &&
         healthMatchFailure.isObserving &&        // observing -> coordinator does not re-start
-        !healthMatchFailure.isHealthy &&         // unhealthy -> readerReady false
-        !healthMatchFailure.devicePresent &&
-        !policyReadyOnUnreadable,
-    "standalone health: a match failure stays observing but unhealthy, so the reader policy is not ready (no restart loop)"
+        !healthMatchFailure.isHealthy &&
+        !healthMatchFailure.devicePresent,
+    "standalone health: a match failure stays observing but unhealthy (no restart loop)"
 )
 
 // Failed-device removal recovers health: once the unreadable device leaves, the
@@ -2244,31 +1755,6 @@ _ = dcOver.handle(.down, nowMs: 351)      // 351 > 350 window -> restart
 let dcOverToggle = dcOver.handle(.up, nowMs: 400)
 check(!dcOverToggle, "double-click: a second down one ms past the window does not toggle")
 
-// The standalone F5 reader is needed whenever either consumer wants the edge (the
-// local-Fn mic feature OR the double-click toggle); none when both are off.
-check(
-    RemoteSourceReaderPolicy.targetReader(
-        localFnMicEnabled: false, doubleClickEnabled: true, hidMonitorReading: false
-    ) == .standalone &&
-        RemoteSourceReaderPolicy.targetReader(
-            localFnMicEnabled: false, doubleClickEnabled: true, hidMonitorReading: true
-        ) == .hidMonitor &&
-        RemoteSourceReaderPolicy.targetReader(
-            localFnMicEnabled: false, doubleClickEnabled: false, hidMonitorReading: true
-        ) == RemoteSourceReader.none,
-    "double-click reader: needed when either consumer wants the edge, none when both off"
-)
-
-// Full suppression of ordinary keys is only guaranteed with custom mapping ON and
-// an exclusive (seized) read; otherwise the UI must warn native behaviour remains.
-check(
-    BridgeSuppressionScope.isFullSuppression(customMappingEnabled: true, exclusivelyReading: true) &&
-        !BridgeSuppressionScope.isFullSuppression(customMappingEnabled: true, exclusivelyReading: false) &&
-        !BridgeSuppressionScope.isFullSuppression(customMappingEnabled: false, exclusivelyReading: true) &&
-        !BridgeSuppressionScope.isFullSuppression(customMappingEnabled: false, exclusivelyReading: false),
-    "bridge suppression scope: full only with custom mapping ON and an exclusive read"
-)
-
 // The ATVV voice gate lets voice through only while bridging is enabled.
 check(
     ATVVVoiceBridgeGate.allowsVoice(bridgingEnabled: true) &&
@@ -2300,12 +1786,11 @@ check(
 
 // Helper: applies a reader's forced release exactly as BridgeAppModel wires it —
 // onGestureInvalidate resets ONLY the detector; the balancing .up then reaches
-// both the (now idle) detector and the local-mic arbiter. Returns whether the
-// detector toggled (it must not for a forced release).
+// the (now idle) detector. Returns whether the detector toggled (it must not for
+// a forced release).
 func applyForcedRelease(
     keyHeld: Bool,
     detector: inout RemoteBridgeToggleGestureDetector,
-    arbiter: inout LocalMicArbiter,
     nowMs: UInt64
 ) -> Bool {
     var toggled = false
@@ -2315,7 +1800,6 @@ func applyForcedRelease(
             detector.reset()
         case .balancingUp:
             if detector.handle(.up, nowMs: nowMs) { toggled = true }
-            _ = arbiter.handle(.remoteSourceUp)
         }
     }
     return toggled
@@ -2331,54 +1815,45 @@ func detectorInSecondDown() -> RemoteBridgeToggleGestureDetector {
 }
 
 // Device removal during secondDown (present-device removal does NOT flip reader
-// health): the synthetic .up must not toggle, yet the arbiter's remote-source
-// marker is still released.
+// health): the synthetic .up must not toggle.
 var frRemovalDetector = detectorInSecondDown()
-var frRemovalArbiter = LocalMicArbiter()
-_ = frRemovalArbiter.handle(.remoteSourceDown) // remote source held
 let frRemovalToggled = applyForcedRelease(
-    keyHeld: true, detector: &frRemovalDetector, arbiter: &frRemovalArbiter, nowMs: 210
+    keyHeld: true, detector: &frRemovalDetector, nowMs: 210
 )
 check(
-    !frRemovalToggled && !frRemovalArbiter.remoteSourceActive,
-    "forced release (device removal) during secondDown: no false toggle, local remote-source release still occurs"
+    !frRemovalToggled,
+    "forced release (device removal) during secondDown: no false toggle"
 )
 
 // Permission revoke during secondDown.
 var frRevokeDetector = detectorInSecondDown()
-var frRevokeArbiter = LocalMicArbiter()
-_ = frRevokeArbiter.handle(.remoteSourceDown)
 let frRevokeToggled = applyForcedRelease(
-    keyHeld: true, detector: &frRevokeDetector, arbiter: &frRevokeArbiter, nowMs: 210
+    keyHeld: true, detector: &frRevokeDetector, nowMs: 210
 )
 check(
-    !frRevokeToggled && !frRevokeArbiter.remoteSourceActive,
-    "forced release (permission revoke) during secondDown: no false toggle, local remote-source release still occurs"
+    !frRevokeToggled,
+    "forced release (permission revoke) during secondDown: no false toggle"
 )
 
 // Forced stop / fail-close during secondDown.
 var frStopDetector = detectorInSecondDown()
-var frStopArbiter = LocalMicArbiter()
-_ = frStopArbiter.handle(.remoteSourceDown)
 let frStopToggled = applyForcedRelease(
-    keyHeld: true, detector: &frStopDetector, arbiter: &frStopArbiter, nowMs: 210
+    keyHeld: true, detector: &frStopDetector, nowMs: 210
 )
 check(
-    !frStopToggled && !frStopArbiter.remoteSourceActive,
-    "forced release (stop / fail-close) during secondDown: no false toggle, local remote-source release still occurs"
+    !frStopToggled,
+    "forced release (stop / fail-close) during secondDown: no false toggle"
 )
 
 // Generation change with UNCHANGED reader health while the key is held (secondDown):
 // same guarantee — the synthetic .up cannot toggle.
 var frGenHeldDetector = detectorInSecondDown()
-var frGenHeldArbiter = LocalMicArbiter()
-_ = frGenHeldArbiter.handle(.remoteSourceDown)
 let frGenHeldToggled = applyForcedRelease(
-    keyHeld: true, detector: &frGenHeldDetector, arbiter: &frGenHeldArbiter, nowMs: 210
+    keyHeld: true, detector: &frGenHeldDetector, nowMs: 210
 )
 check(
-    !frGenHeldToggled && !frGenHeldArbiter.remoteSourceActive,
-    "forced release (generation change, unchanged health) during secondDown: no false toggle, local release still occurs"
+    !frGenHeldToggled,
+    "forced release (generation change, unchanged health) during secondDown: no false toggle"
 )
 
 // Generation change with UNCHANGED health while the key is NOT held (detector in
@@ -2387,9 +1862,8 @@ check(
 var frGenIdleDetector = RemoteBridgeToggleGestureDetector()
 _ = frGenIdleDetector.handle(.down, nowMs: 0)
 _ = frGenIdleDetector.handle(.up, nowMs: 80) // firstReleased, key not held
-var frGenIdleArbiter = LocalMicArbiter()
 let frGenIdleToggled = applyForcedRelease(
-    keyHeld: false, detector: &frGenIdleDetector, arbiter: &frGenIdleArbiter, nowMs: 150
+    keyHeld: false, detector: &frGenIdleDetector, nowMs: 150
 )
 let frGenIdleAfterDown = frGenIdleDetector.handle(.down, nowMs: 200) // would-be second tap
 let frGenIdleAfterUp = frGenIdleDetector.handle(.up, nowMs: 260)
@@ -2402,60 +1876,41 @@ check(
 
 // The disabled-bridge status carries the native-key degradation warning exactly
 // when suppression is not full, so it depends on the reader's exclusive/monitored
-// mode as well as custom mapping. Enabled and mapping-restore-failed cases are
+// mode. Enabled and mapping-restore-failed cases are
 // pinned too.
 check(
     BridgeRuntimeStatusText.text(
-        enabled: true, mappingRestoreFailed: false, customMappingEnabled: false, exclusivelyReading: false
+        enabled: true, mappingRestoreFailed: false, exclusivelyReading: false
     ) == BridgeRuntimeStatusText.enabled &&
         BridgeRuntimeStatusText.text(
-            enabled: false, mappingRestoreFailed: true, customMappingEnabled: true, exclusivelyReading: true
+            enabled: false, mappingRestoreFailed: true, exclusivelyReading: true
         ) == BridgeRuntimeStatusText.mappingRestoreFailed &&
         BridgeRuntimeStatusText.text(
-            enabled: false, mappingRestoreFailed: false, customMappingEnabled: true, exclusivelyReading: true
+            enabled: false, mappingRestoreFailed: false, exclusivelyReading: true
         ) == BridgeRuntimeStatusText.disabled &&
         BridgeRuntimeStatusText.text(
-            enabled: false, mappingRestoreFailed: false, customMappingEnabled: true, exclusivelyReading: false
-        ) == BridgeRuntimeStatusText.nativeKeysMayRemain &&
-        BridgeRuntimeStatusText.text(
-            enabled: false, mappingRestoreFailed: false, customMappingEnabled: false, exclusivelyReading: true
+            enabled: false, mappingRestoreFailed: false, exclusivelyReading: false
         ) == BridgeRuntimeStatusText.nativeKeysMayRemain,
-    "bridge status: disabled native-key warning tracks seize mode (seized+mapping => full; monitored or mapping-off => warning)"
+    "bridge status: disabled native-key warning tracks seize mode (seized => full; monitored => warning)"
 )
 
-// The exact reconnect flip the coordinator must catch: with the bridge disabled and
-// custom mapping ON, changing ONLY `exclusivelyReading` (a seize-mode change that
+// The exact reconnect flip the coordinator must catch: with the bridge disabled,
+// changing ONLY `exclusivelyReading` (a seize-mode change that
 // does not flip reader health) changes the status text — proving a device
 // match/removal must refresh it, not only a health flip.
 check(
     BridgeRuntimeStatusText.text(
-        enabled: false, mappingRestoreFailed: false, customMappingEnabled: true, exclusivelyReading: true
+        enabled: false, mappingRestoreFailed: false, exclusivelyReading: true
     ) != BridgeRuntimeStatusText.text(
-        enabled: false, mappingRestoreFailed: false, customMappingEnabled: true, exclusivelyReading: false
+        enabled: false, mappingRestoreFailed: false, exclusivelyReading: false
     ),
     "bridge status: a seize-mode change alone (health unchanged) changes the disabled status, so match/removal must refresh it"
-)
-
-// MARK: - External microphone product identity
-
-check(
-    ExternalMicrophoneProfile.isDJIMic2(displayName: "DJI-MIC2-ABCDEF Hands-Free") &&
-        ExternalMicrophoneProfile.isDJIMic2(displayName: "DJI Mic 2") &&
-        ExternalMicrophoneProfile.isDJIMic2(displayName: "DJI Mic2 (Bluetooth)"),
-    "DJI Mic 2 identity: accepts known CoreAudio display-name forms without depending on suffix"
-)
-check(
-    !ExternalMicrophoneProfile.isDJIMic2(displayName: "DJI-MIC20") &&
-        !ExternalMicrophoneProfile.isDJIMic2(displayName: "DJI Mic Mini") &&
-        !ExternalMicrophoneProfile.isDJIMic2(displayName: "Built-in Microphone"),
-    "DJI Mic 2 identity: rejects lookalikes and unrelated microphones"
 )
 
 // MARK: - Guided setup state machine
 
 let setupComplete = BridgeSnapshot(
     remoteReady: true,
-    keyMappingEnabled: true,
     inputMonitoringGranted: true,
     accessibilityGranted: true,
     voiceChannel: .inUse,
@@ -2464,7 +1919,6 @@ let setupComplete = BridgeSnapshot(
 )
 let firstLaunch = BridgeSnapshot(
     remoteReady: false,
-    keyMappingEnabled: true,
     inputMonitoringGranted: false,
     accessibilityGranted: false,
     voiceChannel: .missing,
@@ -2490,13 +1944,61 @@ check(
         BridgeHealth(setupComplete) == .ready,
     "setup: everything in place means no next step, no setup window, and a ready state"
 )
-var mappingOff = setupComplete
-mappingOff.keyMappingEnabled = false
-mappingOff.inputMonitoringGranted = false
-mappingOff.accessibilityGranted = false
+var noKeyGrants = setupComplete
+noKeyGrants.inputMonitoringGranted = false
+noKeyGrants.accessibilityGranted = false
 check(
-    SetupStep.next(from: mappingOff) == nil,
-    "setup: with key mapping off, missing key permissions are not a problem"
+    SetupStep.next(from: noKeyGrants) == .listen && BridgeHealth(noKeyGrants) == .broken(.listen),
+    "setup: key mapping is always on, so missing key permissions break the remote"
+)
+
+// MARK: - 检查一下 checklist and diagnostics export
+
+check(
+    DiagnosticCheck.checks(remoteIsSystemInputWanted: true) == [.remote, .keyPermissions, .voiceOutput, .systemInput] &&
+        DiagnosticCheck.checks(remoteIsSystemInputWanted: false) == [.remote, .keyPermissions, .voiceOutput],
+    "checklist: the computer-mic row shows only when that setting is on"
+)
+check(
+    DiagnosticCheck.allCases.allSatisfy { $0.passed(setupComplete, systemInputIsVoice: true) } &&
+        !DiagnosticCheck.systemInput.passed(setupComplete, systemInputIsVoice: false),
+    "checklist: a working setup passes every row; the Mac mic as default input fails the computer-mic row"
+)
+check(
+    DiagnosticCheck.allCases.filter { !$0.passed(firstLaunch, systemInputIsVoice: false) } == DiagnosticCheck.allCases,
+    "checklist: a first launch fails every row"
+)
+var onlyInputMonitoring = setupComplete
+onlyInputMonitoring.accessibilityGranted = false
+check(
+    !DiagnosticCheck.keyPermissions.passed(onlyInputMonitoring, systemInputIsVoice: true) &&
+        DiagnosticCheck.remote.passed(onlyInputMonitoring, systemInputIsVoice: true),
+    "checklist: the key-permission row needs both grants"
+)
+var voiceAvailable = setupComplete
+voiceAvailable.voiceChannel = .available
+check(
+    !DiagnosticCheck.voiceOutput.passed(voiceAvailable, systemInputIsVoice: true) &&
+        DiagnosticCheck.voiceOutput.fixTitle(voiceAvailable) == "使用声音通道" &&
+        DiagnosticCheck.voiceOutput.fixTitle(firstLaunch) == "下载声音通道",
+    "checklist: an installed but unused voice channel is switched on, a missing one is downloaded"
+)
+let longLog = (1...400).map { "line \($0)" }.joined(separator: "\n") + "\n"
+let logTail = DiagnosticsReport.tail(longLog)
+check(
+    logTail.split(separator: "\n").count == 300 && logTail.hasPrefix("line 101\n") && logTail.hasSuffix("line 400") &&
+        DiagnosticsReport.tail("") == "" && DiagnosticsReport.tail("a\nb\n", lines: 5) == "a\nb",
+    "diagnostics export: keeps the last 300 log lines and ignores the trailing newline"
+)
+let report = DiagnosticsReport.text(
+    facts: [("版本", "1.0（1）")],
+    checks: [(.remote, true), (.voiceOutput, false)],
+    log: "x\ny\n"
+)
+check(
+    report.contains("版本：1.0（1）\n") && report.contains("✓ 遥控器连上了\n✗ 语音输出\n") &&
+        report.hasSuffix("x\ny\n"),
+    "diagnostics export: facts, checklist marks, then the log tail"
 )
 var asleep = setupComplete
 asleep.remoteReady = false

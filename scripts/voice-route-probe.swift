@@ -4,7 +4,7 @@
 //   swiftc -O scripts/voice-route-probe.swift -o /tmp/voice-route-probe && /tmp/voice-route-probe
 //
 // Run it from a terminal that has microphone permission, then hold the remote's voice key
-// (or press "发送 1 秒测试音"). "BH-in silent" while speaking means speech is not reaching the
+// (or play any sound to BlackHole). "BH-in silent" while speaking means speech is not reaching the
 // voice device. Start a fresh probe after changing the system default input: the probe's own
 // engine is affected by that change in the same way the app's engine was.
 import AVFoundation

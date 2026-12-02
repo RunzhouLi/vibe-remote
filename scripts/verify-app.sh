@@ -56,7 +56,6 @@ test "$(plutil -extract CFBundleIconFile raw -o - "$PLIST")" = \
   "OpenVoiceBridge.icns"
 test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "11.0"
 test -n "$(plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$PLIST")"
-test -n "$(plutil -extract NSMicrophoneUsageDescription raw -o - "$PLIST")"
 
 codesign --verify --deep --strict "$APP"
 EXPECTED_ENTITLEMENTS="$(plutil -convert xml1 -o - "$ENTITLEMENTS")"

@@ -15,15 +15,13 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppSettings.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/LaunchAtLoginManager.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceFunctionKeyLatch.swift" \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/LocalMicrophoneCapture.swift" \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/LocalMicrophoneArbitration.swift" \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/ExternalMicrophoneProfile.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/RemoteVoiceKeyArbitration.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/RemoteVoiceFunctionMapper.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppLogger.swift" \
-  "$ROOT/Sources/XiaomiRemoteBridgeMac/TestTone.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AudioPathDiagnostics.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/SystemInputPolicy.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/UI/Onboarding/SetupFlow.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/DiagnosticsChecklist.swift" \
   "$ROOT/Tests/SelfTest/main.swift" \
   -o "$OUTPUT"
 OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" "$OUTPUT"
@@ -46,17 +44,6 @@ for window_root in "$UI_DIR/Onboarding/SetupView.swift" "$UI_DIR/Main/MainView.s
   fi
 done
 print "PASS UI performs no synchronous remote-image decoding from view bodies"
-
-SETTINGS_SOURCE="$UI_DIR/Main/DiagnosticsSection.swift"
-if rg -Fq '启用 (settings.xiaomiRemoteVariant.shortName)' "$SETTINGS_SOURCE"; then
-  print -u2 "FAIL Diagnostics renders the Xiaomi variant expression as literal text"
-  exit 1
-fi
-if ! rg -Fq '启用 \(settings.xiaomiRemoteVariant.shortName) 自定义按键映射' "$SETTINGS_SOURCE"; then
-  print -u2 "FAIL Diagnostics does not interpolate the detected Xiaomi variant name"
-  exit 1
-fi
-print "PASS Diagnostics interpolates the detected Xiaomi variant name"
 
 BLUETOOTH_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/XiaomiBluetoothBridge.swift"
 for required_model_gate in \

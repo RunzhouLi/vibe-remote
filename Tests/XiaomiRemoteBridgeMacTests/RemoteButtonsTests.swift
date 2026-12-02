@@ -57,57 +57,32 @@ struct RemoteButtonsTests {
 
     @Test func HIDPermissionGateFailsClosed() {
         #expect(!HIDPermissionGate.canMonitor(
-            mappingEnabled: true,
             inputMonitoringGranted: false,
             accessibilityGranted: true
         ))
         #expect(!HIDPermissionGate.canMonitor(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: false
         ))
         #expect(HIDPermissionGate.canMonitor(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: true
         ))
     }
 
-    @Test func HIDPermissionRequestsAreSequentialAndOptIn() {
+    @Test func HIDPermissionRequestsAreSequential() {
         #expect(HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: false,
-            inputMonitoringGranted: false,
-            accessibilityGranted: false
-        ) == .none)
-        #expect(HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: true,
             inputMonitoringGranted: false,
             accessibilityGranted: false
         ) == .inputMonitoring)
         #expect(HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: false
         ) == .accessibility)
         #expect(HIDPermissionGate.nextPermissionRequest(
-            mappingEnabled: true,
             inputMonitoringGranted: true,
             accessibilityGranted: true
         ) == .none)
-    }
-
-    @Test func deviceProfileDefaultsToRC003AndPersistsDJISelection() throws {
-        let suiteName = "XiaomiRemoteBridgeMacTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let initial = AppSettings(defaults: defaults)
-        #expect(initial.selectedDeviceProfile == .xiaomiRC003)
-        initial.selectedDeviceProfile = .djiMic2
-
-        let reloaded = AppSettings(defaults: defaults)
-        #expect(reloaded.selectedDeviceProfile == .djiMic2)
-        #expect(MacDeviceProfile.allCases == [.xiaomiRC003, .djiMic2])
     }
 
     @Test func xiaomiRemoteVariantDefaultsToProAndPersistsARN9Selection() throws {
@@ -144,33 +119,6 @@ struct RemoteButtonsTests {
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(!reloaded.launchAtLoginEnabled)
-    }
-
-    @Test func localFnMicrophoneDefaultsOnAndPersistsOptOut() throws {
-        let suiteName = "XiaomiRemoteBridgeMacTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let initial = AppSettings(defaults: defaults)
-        #expect(initial.localFnMicEnabled)
-        initial.localFnMicEnabled = false
-
-        let reloaded = AppSettings(defaults: defaults)
-        #expect(!reloaded.localFnMicEnabled)
-    }
-
-    @Test func localFnMicrophonePermissionTextTracksFeatureState() {
-        #expect(
-            MicrophoneAuthorization.denied.statusText(featureEnabled: false)
-                == "未启用（无需麦克风权限）"
-        )
-        #expect(
-            MicrophoneAuthorization.denied.statusText(featureEnabled: true)
-                == "已拒绝（请在系统设置中开启）"
-        )
-        #expect(
-            MicrophoneAuthorization.authorized.statusText(featureEnabled: true) == "已授权"
-        )
     }
 
     @Test func nativeEventDescriptorsCoverPotentialDuplicateEvents() {

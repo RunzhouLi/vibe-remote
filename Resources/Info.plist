@@ -28,8 +28,6 @@
     <false/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>连接小米蓝牙语音遥控器 2 Pro 或普通款，接收按键与语音数据。</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>仅在你开启“兼容 Mac 键盘 Fn”并按住物理 Fn 键时，采集你选择的 Mac 音频输入（内置或外接）并转发到语音输出；松开即停止，不录音、不上传。</string>
     <key>NSHumanReadableCopyright</key>
     <string>GPL-3.0-only</string>
     <key>NSPrincipalClass</key>

@@ -192,16 +192,10 @@ final class VirtualAudioOutput {
         AudioObjectPropertyAddress(mSelector: $0, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private(set) var selectedDevice: AudioDeviceInfo?
     private(set) var status = "未选择语音输出设备"
 
     init(diagnostics: AudioPathDiagnostics = AudioPathDiagnostics()) {
         self.diagnostics = diagnostics
-    }
-
-    /// Current output routing, used by the local-microphone feedback-loop guard.
-    var currentOutput: (uid: String, isRunning: Bool) {
-        (selectedDevice?.uid ?? "", engine?.isRunning == true)
     }
 
     @discardableResult
@@ -245,7 +239,6 @@ final class VirtualAudioOutput {
             player.play()
             self.engine = engine
             self.player = player
-            selectedDevice = device
             // A system default device change (our own default-input switch included)
             // silently stops this engine's output to the explicit device without an
             // AVAudioEngineConfigurationChange, so speech stops reaching the voice
@@ -271,37 +264,6 @@ final class VirtualAudioOutput {
         }
     }
 
-    var isReadyForTestTone: Bool {
-        selectedDevice != nil && engine?.isRunning == true
-    }
-
-    /// Schedules the test tone and reports actual playback completion via `scheduleBuffer`'s
-    /// `.dataPlayedBack` callback rather than a fixed timer. `completion` receives `true` only
-    /// when the tone finished sounding; `false` if it was cut short (device torn down, real
-    /// voice preempted it, etc.). Returns `false` immediately if scheduling never happened.
-    @discardableResult
-    func playTestTone(completion: @escaping (Bool) -> Void) -> Bool {
-        guard isReadyForTestTone,
-              let player,
-              let buffer = makeBuffer(samples: TestToneGenerator.samples(sampleRate: sourceFormat.sampleRate))
-        else { return false }
-        player.scheduleBuffer(
-            buffer,
-            at: nil,
-            options: [],
-            completionCallbackType: .dataPlayedBack
-        ) { callbackType in
-            completion(callbackType == .dataPlayedBack)
-        }
-        return true
-    }
-
-    /// Flushes any buffer currently queued on the player node (including an in-flight test
-    /// tone) so real RC003 voice audio scheduled right after this call is not delayed behind it.
-    func cancelTestTone() {
-        flushPlayer()
-    }
-
     private func makeBuffer(samples: [Int16]) -> AVAudioPCMBuffer? {
         guard !samples.isEmpty,
               let buffer = AVAudioPCMBuffer(
@@ -321,17 +283,11 @@ final class VirtualAudioOutput {
     @discardableResult
     func enqueue(
         samples: [Int16],
-        diagnosticsSession: AudioPathDiagnostics.Session? = nil
+        diagnosticsSession: AudioPathDiagnostics.Session
     ) -> Bool {
         guard let player, engine?.isRunning == true, let buffer = makeBuffer(samples: samples) else {
-            if let diagnosticsSession {
-                diagnostics.recordQueueRejected(for: diagnosticsSession)
-            }
+            diagnostics.recordQueueRejected(for: diagnosticsSession)
             return false
-        }
-        guard let diagnosticsSession else {
-            player.scheduleBuffer(buffer)
-            return true
         }
         diagnostics.recordQueueAccepted(samples: samples, for: diagnosticsSession)
         if let watermark = diagnostics.requestPlaybackWatermark(for: diagnosticsSession) {
@@ -355,16 +311,8 @@ final class VirtualAudioOutput {
         flushPlayer()
     }
 
-    /// Flushes shared playback when no RC003 diagnostic session owns it (for
-    /// example the test-tone helper). It deliberately cannot update the remote
-    /// diagnostics, so local audio never contaminates RC003 status.
-    func endSession() {
-        flushPlayer()
-    }
-
-    /// Flushes PCM already queued on the player node — used when the local
-    /// microphone session ends or is preempted so no residual local audio plays
-    /// after RC003 takes over.
+    /// Flushes PCM already queued on the player node so a reset or a stream that
+    /// ended without a diagnostics session leaves no residual audio.
     func flushPending() {
         flushPlayer()
     }
@@ -388,6 +336,5 @@ final class VirtualAudioOutput {
         engine?.stop()
         player = nil
         engine = nil
-        selectedDevice = nil
     }
 }

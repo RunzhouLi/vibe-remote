@@ -1,131 +1,5 @@
 import Foundation
 
-// MARK: - Local microphone arbitration
-
-/// Events that drive the local (Mac built-in) microphone compatibility path.
-///
-/// The arbiter is deliberately pure and side-effect free so that the priority
-/// rules (RC003 always wins, idempotent edges, no restart on a residual Fn, and
-/// fail-closed teardown) can be proven with synchronous tests instead of real
-/// hardware.
-enum LocalMicEvent: Equatable {
-    /// The user toggled the "compatible Mac keyboard Fn" switch.
-    case setEnabled(Bool)
-    /// Runtime readiness recomputed: microphone permission granted, an output
-    /// device is running, the Fn monitor is live, and input != output.
-    case setReady(Bool)
-    /// Physical Fn/Globe key edge on the Mac keyboard. This also fires for the
-    /// RC003-mapped Fn, so it is NOT trusted on its own — see `remoteSource*`.
-    case physicalFnDown
-    case physicalFnUp
-    /// RC003 microphone (F5) key edge read directly from the remote's HID
-    /// report. This is the reliable "remote source" pre-marker: it is set from
-    /// the same physical press that the system remaps into an Fn edge, so it
-    /// gates and preempts the local mic without any timing guess.
-    case remoteSourceDown
-    case remoteSourceUp
-    /// RC003 ATVV voice-stream boundaries. Kept as a second, independent preempt
-    /// source (defence in depth) in case the HID edge is unavailable.
-    case remoteVoiceStart
-    case remoteVoiceStop
-    /// The Fn event tap was disrupted (disabled/invalidated). Force-release the
-    /// current cycle so a stuck Fn cannot keep the mic open.
-    case functionMonitorDisrupted
-    /// App stop / fail-closed reset.
-    case teardown
-}
-
-/// The side effect the runtime must apply after handling an event.
-enum LocalMicCommand: Equatable {
-    case none
-    case startCapture
-    case stopCapture
-}
-
-/// Pure state machine that decides when the local microphone may be captured.
-///
-/// Invariants:
-/// - Capture only *begins* on a fresh `physicalFnDown` edge while enabled,
-///   ready, and neither RC003 source (HID F5 nor ATVV) is active. Nothing else
-///   starts capture.
-/// - Either RC003 signal (`remoteSourceDown` / `remoteVoiceStart`) always
-///   preempts and stops the local mic.
-/// - `remoteSourceUp` / `remoteVoiceStop` never restart the local mic, so a
-///   physical Fn still held when the remote finishes cannot re-open the built-in
-///   mic; the user must release and press Fn again.
-/// - Disabling, losing readiness, an Fn-monitor disruption, or teardown all stop
-///   capture (fail closed). Disabling and teardown also clear `fnHeld` so a
-///   later re-enable is not left thinking Fn is still down (which would swallow
-///   the next full key cycle).
-struct LocalMicArbiter {
-    private(set) var enabled = false
-    private(set) var ready = false
-    private(set) var fnHeld = false
-    private(set) var remoteVoiceActive = false
-    private(set) var remoteSourceActive = false
-    private(set) var capturing = false
-
-    /// Any active RC003 source (HID key still held or ATVV stream running).
-    var remoteActive: Bool { remoteVoiceActive || remoteSourceActive }
-
-    private var canStartOnFnDown: Bool { enabled && ready && !remoteActive }
-
-    mutating func handle(_ event: LocalMicEvent) -> LocalMicCommand {
-        switch event {
-        case .setEnabled(let value):
-            enabled = value
-            guard !value else { return .none }
-            // Disabling stops the Fn tap and the RC003 HID observer, so their
-            // pending release edges will never arrive — clear that transient
-            // state now to stay in sync with the freshly reset monitors. The
-            // ATVV `remoteVoiceActive` flag is kept live by the bridge, so it is
-            // left untouched here.
-            fnHeld = false
-            remoteSourceActive = false
-            return stopIfCapturing()
-        case .setReady(let value):
-            ready = value
-            return value ? .none : stopIfCapturing()
-        case .physicalFnDown:
-            guard !fnHeld else { return .none }
-            fnHeld = true
-            guard canStartOnFnDown, !capturing else { return .none }
-            capturing = true
-            return .startCapture
-        case .physicalFnUp:
-            guard fnHeld else { return .none }
-            fnHeld = false
-            return stopIfCapturing()
-        case .remoteSourceDown:
-            remoteSourceActive = true
-            return stopIfCapturing()
-        case .remoteSourceUp:
-            remoteSourceActive = false
-            return .none
-        case .remoteVoiceStart:
-            remoteVoiceActive = true
-            return stopIfCapturing()
-        case .remoteVoiceStop:
-            remoteVoiceActive = false
-            return .none
-        case .functionMonitorDisrupted:
-            fnHeld = false
-            return stopIfCapturing()
-        case .teardown:
-            fnHeld = false
-            remoteVoiceActive = false
-            remoteSourceActive = false
-            return stopIfCapturing()
-        }
-    }
-
-    private mutating func stopIfCapturing() -> LocalMicCommand {
-        guard capturing else { return .none }
-        capturing = false
-        return .stopCapture
-    }
-}
-
 // MARK: - RC003 microphone (F5) key edge detection
 
 /// Converts successive RC003 HID usage sets into microphone-key press/release
@@ -147,8 +21,8 @@ struct RemoteVoiceKeyTracker {
 
     /// Returns a balancing `.up` edge (and clears the held state) when the key is
     /// currently down, so a reader `stop()`, a device removal, or a reader switch
-    /// mid-press can never strand the arbiter with `remoteSourceActive` stuck
-    /// true. Returns `nil` when the key is not held.
+    /// mid-press can never strand a consumer with the key stuck down. Returns
+    /// `nil` when the key is not held.
     mutating func release() -> RemoteEventEdge? {
         guard isDown else { return nil }
         isDown = false
@@ -265,9 +139,8 @@ struct RemoteDeviceLifecycle {
 ///   F5 pre-marker: a matched device may be unreadable, or Input Monitoring may
 ///   have been revoked at runtime.
 /// - `isHealthy`: the reader is currently safe — it is observing AND Input
-///   Monitoring is still granted AND no matched device is stuck unreadable. Only
-///   while this is true may the coordinator report `readerReady` for the
-///   standalone target; the local mic path fails closed otherwise.
+///   Monitoring is still granted AND no matched device is stuck unreadable. Its
+///   edges are trusted only while this is true.
 ///
 /// The presence/generation facts come from an embedded `RemoteDeviceLifecycle`
 /// (the same type `HIDRemoteMonitor` runs), so a removed/superseded report is
@@ -607,9 +480,8 @@ enum RemoteVoiceKeyReleaseEffect: Equatable {
     /// so a synthetic balancing `.up` (or an imminent generation change) can never
     /// complete an in-flight double-click and falsely toggle the bridge.
     case invalidateGesture
-    /// Emit a balancing `.up` edge — only when the key is currently held — so the
-    /// local-mic arbiter's remote-source marker is cleared. It also reaches the
-    /// detector, but the detector is already idle from `invalidateGesture`, so it
+    /// Emit a balancing `.up` edge — only when the key is currently held — so no
+    /// consumer keeps the key stuck down. It also reaches the detector, but the detector is already idle from `invalidateGesture`, so it
     /// cannot toggle.
     case balancingUp
 }
@@ -617,8 +489,8 @@ enum RemoteVoiceKeyReleaseEffect: Equatable {
 /// Pure ordering contract for a reader's forced voice-key release. The gesture
 /// invalidation ALWAYS precedes any balancing `.up`. This is the fix for the
 /// double-click false-toggle race: a forced/synthetic `.up` arriving while the
-/// detector is mid-gesture (e.g. in `secondDown`) must not toggle, yet the local
-/// remote-source release must still happen. Both `HIDRemoteMonitor` and
+/// detector is mid-gesture (e.g. in `secondDown`) must not toggle, yet the balancing
+/// release must still happen. Both `HIDRemoteMonitor` and
 /// `RemoteVoiceKeyMonitor` drive their forced release through this exact order, so
 /// the invariant is provable with synchronous tests over the same list they run.
 ///
@@ -630,34 +502,14 @@ enum RemoteVoiceKeyForcedRelease {
     }
 }
 
-// MARK: - Bridge runtime suppression scope
+// MARK: - Bridge runtime status
 
-/// Pure decision for how completely the disabled bridge can suppress ordinary
-/// RC003 keys. Full suppression is only guaranteed when custom mapping is on AND
-/// the target HID is being read exclusively (seized): only then does the app own
-/// every RC003 key and can drop them all. When custom mapping is off, or the
-/// system did not allow an exclusive open, the remote's ordinary keys reach
-/// macOS natively and the UI must say so honestly instead of claiming a complete
-/// block. (The voice key is always fully handled — its F5→Fn mapping is restored
-/// and ATVV is gated regardless of this scope.)
-enum BridgeSuppressionScope {
-    static func isFullSuppression(
-        customMappingEnabled: Bool,
-        exclusivelyReading: Bool
-    ) -> Bool {
-        customMappingEnabled && exclusivelyReading
-    }
-}
-
-/// Pure computation of the runtime-bridge status text. Extracted so the
-/// dependency on the reader's exclusive/monitored (`exclusivelyReading`) mode is
-/// explicit and testable: the disabled-state text carries the native-key
-/// degradation warning ONLY when suppression is not full, and that flips with the
-/// reader's seize state on reconnect — a change that does NOT flip reader health.
-/// The coordinator must therefore recompute this whenever the reader's exclusive
-/// state can have changed (a successful device match or a removal), not only on a
-/// reader-health flip, or a disabled bridge can keep a stale status that falsely
-/// omits the warning.
+/// Pure computation of the runtime-bridge status text. The disabled-state text
+/// carries the native-key warning only when the reader does not hold the RC003
+/// exclusively (seized): only a seized device lets the app drop every key. That
+/// flips with the reader's seize state on reconnect, a change that does NOT flip
+/// reader health, so the coordinator recomputes this on every device match or
+/// removal, not only on a reader-health flip.
 enum BridgeRuntimeStatusText {
     static let enabled = "桥接已启用"
     static let disabled = "桥接已停用"
@@ -667,17 +519,11 @@ enum BridgeRuntimeStatusText {
     static func text(
         enabled: Bool,
         mappingRestoreFailed: Bool,
-        customMappingEnabled: Bool,
         exclusivelyReading: Bool
     ) -> String {
         if enabled { return Self.enabled }
         if mappingRestoreFailed { return Self.mappingRestoreFailed }
-        if !BridgeSuppressionScope.isFullSuppression(
-            customMappingEnabled: customMappingEnabled,
-            exclusivelyReading: exclusivelyReading
-        ) {
-            return Self.nativeKeysMayRemain
-        }
+        if !exclusivelyReading { return Self.nativeKeysMayRemain }
         return Self.disabled
     }
 }
@@ -697,217 +543,32 @@ enum ATVVVoiceBridgeGate {
 
 // MARK: - RC003 source-reader selection policy
 
-/// Which reader supplies the RC003 microphone (F5) pre-marker edge.
+/// Which reader supplies the RC003 microphone (F5) edge for the double-click.
 ///
 /// Exactly one of these is ever selected, so the standalone observer and
 /// `HIDRemoteMonitor` can never both hold the device (no double-open, no seize
 /// contention).
 enum RemoteSourceReader: Equatable {
-    /// No reader: the compatibility feature is off, so no pre-marker is needed.
+    /// No reader: the double-click toggle is off, so no edge is needed.
     case none
-    /// `HIDRemoteMonitor` is already open and reading the RC003 device (custom
-    /// mapping ON with permissions granted); it supplies the edge.
+    /// `HIDRemoteMonitor` is already open and reading the RC003 device; it
+    /// supplies the edge.
     case hidMonitor
-    /// The standalone non-seize observer reads the edge (custom mapping OFF, or
-    /// custom mapping ON but the HID monitor is not actually reading — first
-    /// install without Accessibility, runtime revocation, or an HID open
-    /// failure).
+    /// The standalone non-seize observer reads the edge because the HID monitor
+    /// is not actually reading (first install without Accessibility, runtime
+    /// revocation, or an HID open failure).
     case standalone
 }
 
-/// Pure policy that picks the single RC003 F5 reader from *actual* HID reader
-/// health — never from the `customMappingEnabled` checkbox. The checkbox only
-/// says whether the user wants key mapping; it does not prove `HIDRemoteMonitor`
-/// successfully opened and is reading. This policy therefore gates on
-/// `hidMonitorReading` (the monitor's real open state) so the standalone
-/// fallback fills every window where the HID monitor is not actually reading.
+/// Pure policy that picks the single RC003 F5 reader from the HID monitor's
+/// *actual* reading state, so the standalone fallback fills every window where
+/// the HID monitor is not reading.
 enum RemoteSourceReaderPolicy {
-    /// The reader that should be active given the feature switches and the HID
-    /// monitor's real reading state. The standalone F5 reader is needed whenever
-    /// *either* consumer wants the edge: the local-Fn microphone compatibility
-    /// feature, or the RC003 voice-key double-click bridge toggle. Exactly one
-    /// reader is ever selected, so the two never run at once (no double-open, no
-    /// seize contention).
     static func targetReader(
-        localFnMicEnabled: Bool,
-        doubleClickEnabled: Bool = false,
+        doubleClickEnabled: Bool,
         hidMonitorReading: Bool
     ) -> RemoteSourceReader {
-        guard localFnMicEnabled || doubleClickEnabled else { return .none }
+        guard doubleClickEnabled else { return .none }
         return hidMonitorReading ? .hidMonitor : .standalone
-    }
-
-    /// Whether the selected reader is *actually healthy* — i.e. really able to
-    /// deliver the F5 pre-marker. For the standalone target this is its shared
-    /// health (observing AND permission granted AND no unreadable device), NOT a
-    /// bare "manager is open" bool. When this is false with the feature enabled
-    /// the local-mic path must fail closed: without a pre-marker source we cannot
-    /// guarantee RC003 preemption, so a physical Fn must not open the built-in
-    /// microphone.
-    static func readerReady(
-        target: RemoteSourceReader,
-        hidMonitorReading: Bool,
-        standaloneHealthy: Bool
-    ) -> Bool {
-        switch target {
-        case .none:
-            return false
-        case .hidMonitor:
-            return hidMonitorReading
-        case .standalone:
-            return standaloneHealthy
-        }
-    }
-}
-
-// MARK: - Local capture session routing
-
-/// Hands out a monotonic token per capture session so late audio-thread
-/// callbacks from a torn-down or preempted session are dropped instead of
-/// re-entering the shared output. `begin` opens a new session; `invalidate`
-/// closes the current one; `accepts` is checked on the ordered (main) domain
-/// before any sample is enqueued.
-struct LocalMicSampleRouter {
-    private var counter: UInt64 = 0
-    private(set) var activeSession: UInt64?
-
-    mutating func begin() -> UInt64 {
-        counter &+= 1
-        activeSession = counter
-        return counter
-    }
-
-    mutating func invalidate() {
-        activeSession = nil
-    }
-
-    func accepts(_ session: UInt64) -> Bool {
-        activeSession == session
-    }
-}
-
-// MARK: - Physical Fn edge detection
-
-/// Converts a stream of "function modifier present?" samples (taken from
-/// `flagsChanged` events) into debounced press/release edges. Repeated samples
-/// of the same state are ignored so duplicate `flagsChanged` events stay
-/// idempotent.
-struct FunctionKeyFlagTracker {
-    private(set) var isDown = false
-
-    mutating func update(functionFlagActive: Bool) -> VoiceFunctionKeyTransition? {
-        if functionFlagActive {
-            guard !isDown else { return nil }
-            isDown = true
-            return .press
-        }
-        guard isDown else { return nil }
-        isDown = false
-        return .release
-    }
-
-    mutating func reset() {
-        isDown = false
-    }
-}
-
-// MARK: - Feedback-loop guard
-
-/// Why the local microphone bridge must refuse to open.
-enum LocalMicRejection: Equatable {
-    case noOutput
-    case noInput
-    case sameDevice
-}
-
-/// Pure guard that refuses to bridge the microphone whenever it would create an
-/// input/output feedback loop or when either endpoint is missing. `resolvedInputUID`
-/// is the concrete device that will actually be captured (after resolving the
-/// "system default input" choice), never the placeholder empty string.
-enum AudioLoopGuard {
-    static func rejection(resolvedInputUID: String?, outputUID: String) -> LocalMicRejection? {
-        guard !outputUID.isEmpty else { return .noOutput }
-        guard let resolvedInputUID, !resolvedInputUID.isEmpty else { return .noInput }
-        if resolvedInputUID == outputUID { return .sameDevice }
-        return nil
-    }
-}
-
-// MARK: - Readiness / liveness gate
-
-/// Keeps the default-on compatibility feature completely idle until a real Fn
-/// capture session exists. Permission and device changes while idle are handled
-/// by explicit lifecycle events, never by a repeating retry loop.
-enum LocalMicLivenessPolicy {
-    static func shouldRun(enabled: Bool, isCapturing: Bool) -> Bool {
-        enabled && isCapturing
-    }
-}
-
-/// Why the local microphone path is blocked, ordered from most to least
-/// fundamental. Used for both start-time readiness and while-capturing liveness,
-/// so the same rules that admit a capture also tear it down the moment any of
-/// them stops holding.
-enum LocalMicBlock: Equatable {
-    case disabled
-    case micPermission
-    case fnMonitor
-    /// No healthy RC003 F5 reader is available (neither `HIDRemoteMonitor` nor
-    /// the standalone observer is reading), so RC003 preemption cannot be
-    /// guaranteed and the local mic path fails closed.
-    case remoteReader
-    case outputMissing
-    case inputMissing
-    case sameDevice
-    case captureEngine
-}
-
-/// Pure gate shared by readiness checks and the runtime liveness timer. Returns
-/// `nil` when the local mic may run, or the first blocking reason otherwise.
-/// Pass `captureEngineHealthy: true` for a not-yet-started readiness check;
-/// pass the live engine state while capturing so a dead engine fails closed.
-enum LocalMicGate {
-    static func block(
-        enabled: Bool,
-        micAuthorized: Bool,
-        fnMonitorRunning: Bool,
-        remoteSourceReaderReady: Bool,
-        outputRunning: Bool,
-        outputUID: String,
-        resolvedInputUID: String?,
-        captureEngineHealthy: Bool
-    ) -> LocalMicBlock? {
-        guard enabled else { return .disabled }
-        guard micAuthorized else { return .micPermission }
-        guard fnMonitorRunning else { return .fnMonitor }
-        guard remoteSourceReaderReady else { return .remoteReader }
-        guard outputRunning else { return .outputMissing }
-        switch AudioLoopGuard.rejection(resolvedInputUID: resolvedInputUID, outputUID: outputUID) {
-        case .some(.noOutput): return .outputMissing
-        case .some(.noInput): return .inputMissing
-        case .some(.sameDevice): return .sameDevice
-        case .none: break
-        }
-        guard captureEngineHealthy else { return .captureEngine }
-        return nil
-    }
-}
-
-// MARK: - Gain
-
-/// Applies the shared voice gain to captured microphone samples. Unlike the
-/// RC003 ADPCM post-processor this does not low-pass the signal — the mic PCM is
-/// already clean — it only scales and clamps, matching the ±24 dB slider range.
-enum LocalMicGain {
-    static func apply(_ input: [Int16], gainDB: Double) -> [Int16] {
-        guard !input.isEmpty else { return [] }
-        let finiteGainDB = gainDB.isFinite ? gainDB : 0
-        let safeGainDB = min(24.0, max(-24.0, finiteGainDB))
-        guard safeGainDB != 0 else { return input }
-        let gain = pow(10.0, safeGainDB / 20.0)
-        return input.map { value in
-            let scaled = Int((Double(value) * gain).rounded())
-            return Int16(min(32_767, max(-32_768, scaled)))
-        }
     }
 }

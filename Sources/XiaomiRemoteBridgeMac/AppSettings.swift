@@ -1,29 +1,6 @@
 import Combine
 import Foundation
 
-enum MacDeviceProfile: String, CaseIterable, Identifiable {
-    case xiaomiRC003 = "xiaomi-rc003"
-    case djiMic2 = "dji-mic-2"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .xiaomiRC003:
-            return "小米蓝牙语音遥控器"
-        case .djiMic2:
-            return "DJI Mic 2"
-        }
-    }
-
-    var shortName: String {
-        switch self {
-        case .xiaomiRC003: return "RC003"
-        case .djiMic2: return "DJI Mic 2"
-        }
-    }
-}
-
 enum XiaomiRemoteVariant: String, CaseIterable, Identifiable {
     case rc003Pro = "xiaomi-rc003-pro"
     case arn9 = "xiaomi-arn9"
@@ -74,11 +51,9 @@ enum XiaomiRemoteVariant: String, CaseIterable, Identifiable {
 
 final class AppSettings: ObservableObject {
     private enum Keys {
-        static let selectedDeviceProfile = "selectedDeviceProfile"
         static let xiaomiRemoteVariant = "xiaomiRemoteVariant"
         static let gainDB = "gainDB"
         static let selectedAudioDeviceUID = "selectedAudioDeviceUID"
-        static let customMappingEnabled = "customMappingEnabled"
         /// Per-button layers from before gestures; migrated once, then removed.
         static let legacyButtonBindingLayers = "buttonBindingLayers"
         static let keyTriggerLayers = "keyTriggerLayers"
@@ -86,8 +61,6 @@ final class AppSettings: ObservableObject {
         static let fallbackInputUID = "fallbackInputUID"
         static let inputToggleHotKey = "inputToggleHotKey"
         static let peripheralIdentifier = "peripheralIdentifier"
-        static let localFnMicEnabled = "localFnMicEnabled"
-        static let localMicInputUID = "localMicInputUID"
         // A new key: the old default-on value must not carry over.
         static let doubleClickToggleEnabled = "doubleClickPauseEnabled"
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
@@ -100,10 +73,6 @@ final class AppSettings: ObservableObject {
 
     private let defaults: UserDefaults
 
-    @Published var selectedDeviceProfile: MacDeviceProfile {
-        didSet { defaults.set(selectedDeviceProfile.rawValue, forKey: Keys.selectedDeviceProfile) }
-    }
-
     @Published var xiaomiRemoteVariant: XiaomiRemoteVariant {
         didSet { defaults.set(xiaomiRemoteVariant.rawValue, forKey: Keys.xiaomiRemoteVariant) }
     }
@@ -114,23 +83,6 @@ final class AppSettings: ObservableObject {
 
     @Published var selectedAudioDeviceUID: String {
         didSet { defaults.set(selectedAudioDeviceUID, forKey: Keys.selectedAudioDeviceUID) }
-    }
-
-    @Published var customMappingEnabled: Bool {
-        didSet { defaults.set(customMappingEnabled, forKey: Keys.customMappingEnabled) }
-    }
-
-    /// On by default for a new profile, but an explicit opt-out is persisted and
-    /// respected across upgrades. Enabling the preference alone never starts
-    /// capture: the physical Fn edge, TCC grants, audio-loop gate, and RC003
-    /// priority still have to admit a live session.
-    @Published var localFnMicEnabled: Bool {
-        didSet { defaults.set(localFnMicEnabled, forKey: Keys.localFnMicEnabled) }
-    }
-
-    /// Empty string means "follow the system default input device".
-    @Published var localMicInputUID: String {
-        didSet { defaults.set(localMicInputUID, forKey: Keys.localMicInputUID) }
     }
 
     /// Whether the RC003 voice-key double-click pauses/resumes the bridge. Off
@@ -200,9 +152,6 @@ final class AppSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        selectedDeviceProfile = MacDeviceProfile(
-            rawValue: defaults.string(forKey: Keys.selectedDeviceProfile) ?? ""
-        ) ?? .xiaomiRC003
         xiaomiRemoteVariant = XiaomiRemoteVariant(
             rawValue: defaults.string(forKey: Keys.xiaomiRemoteVariant) ?? ""
         ) ?? .rc003Pro
@@ -210,13 +159,6 @@ final class AppSettings: ObservableObject {
             ? 10.0
             : defaults.double(forKey: Keys.gainDB)
         selectedAudioDeviceUID = defaults.string(forKey: Keys.selectedAudioDeviceUID) ?? ""
-        customMappingEnabled = defaults.object(forKey: Keys.customMappingEnabled) == nil
-            ? true
-            : defaults.bool(forKey: Keys.customMappingEnabled)
-        localFnMicEnabled = defaults.object(forKey: Keys.localFnMicEnabled) == nil
-            ? true
-            : defaults.bool(forKey: Keys.localFnMicEnabled)
-        localMicInputUID = defaults.string(forKey: Keys.localMicInputUID) ?? ""
         doubleClickToggleEnabled = defaults.bool(forKey: Keys.doubleClickToggleEnabled)
         launchAtLoginEnabled = defaults.object(forKey: Keys.launchAtLoginEnabled) == nil
             ? true

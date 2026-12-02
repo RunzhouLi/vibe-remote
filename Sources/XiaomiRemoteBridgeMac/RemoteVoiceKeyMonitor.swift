@@ -36,7 +36,7 @@ private func remoteVoiceKeyDeviceMatched(
     let monitor = Unmanaged<RemoteVoiceKeyMonitor>.fromOpaque(context).takeUnretainedValue()
     // The manager is scheduled on the main run loop, so this fires on the main
     // thread: run it directly (no redundant re-dispatch) so the present-device
-    // generation is live before any input report is snapshotted — the F5 pre-marker
+    // generation is live before any input report is snapshotted — the F5 edge
     // for a held key can never be dropped for racing the match.
     monitor.deviceDidMatch(result: result, device: device)
 }
@@ -57,25 +57,21 @@ private func remoteVoiceKeyDeviceRemoved(
 }
 
 /// Passively reads the RC003 microphone (F5) key edge directly from the remote's
-/// HID input reports, matching only the RC003 VID/PID. It is the reliable
-/// "remote source" pre-marker for the local-microphone arbiter when the RC003
-/// custom key mapping is OFF (so `HIDRemoteMonitor` is not running and has not
-/// opened the device).
+/// HID input reports, matching only the RC003 VID/PID. It feeds the voice-key
+/// double-click while `HIDRemoteMonitor` is not reading the device.
 ///
 /// Coordination with `HIDRemoteMonitor`: this observer opens the device in
 /// non-seize (shared) mode and NEVER seizes, so it cannot consume RC003 keys or
-/// break the F5→Fn remap. The coordinator only runs it while the compatibility
-/// feature is enabled and custom mapping is OFF, so it never double-opens or
-/// contends with `HIDRemoteMonitor`'s seize. When custom mapping is ON,
-/// `HIDRemoteMonitor` (which already reads the device) supplies the same edge.
+/// break the F5→Fn remap. The coordinator only runs it while `HIDRemoteMonitor`
+/// is not reading, so it never double-opens or contends with that seize.
 ///
 /// Health closed loop (round 5): the observer keeps a shared `StandaloneReaderHealth`
 /// that separates "observing" (the manager is open and watching) from "healthy"
-/// (safe to trust as the F5 pre-marker). A matched-but-unreadable device fails the
+/// (safe to trust as the F5 edge source). A matched-but-unreadable device fails the
 /// reader closed without tearing the watcher down, and a 1-second Input Monitoring
 /// liveness flips health the moment permission is revoked at runtime and reopens
 /// to re-verify when it is restored. The coordinator reads `isObserving`
-/// (restart decision) and `isHealthy` (readerReady) and is notified via
+/// (restart decision) and is notified via
 /// `onReaderHealthChange` whenever health flips from a callback it did not drive.
 final class RemoteVoiceKeyMonitor {
     /// Reports RC003 microphone-key down/up edges on the main run loop.
@@ -84,7 +80,7 @@ final class RemoteVoiceKeyMonitor {
     /// source the coordinator did not itself drive (a match open-failure, a
     /// device removal that clears an unreadable block, or a permission
     /// revoke/restore liveness tick). The coordinator re-selects the single F5
-    /// reader and pushes `readerReady` from real health. Deliberately NOT fired
+    /// reader from real health. Deliberately NOT fired
     /// from `start()`/`stop()`, which the coordinator invokes and reads back
     /// synchronously — self-notifying there would re-enter the coordinator and
     /// could restart this observer while `HIDRemoteMonitor` is mid-(re)open.
@@ -94,7 +90,7 @@ final class RemoteVoiceKeyMonitor {
     /// reader health does not flip (a present-device removal keeps the watcher
     /// healthy). The coordinator resets only the double-click detector here so a
     /// synthetic `.up` cannot complete an in-flight double-click; the balancing
-    /// `.up` that follows still reaches the local-mic arbiter.
+    /// `.up` that follows still releases the held key.
     var onGestureInvalidate: (() -> Void)?
 
     private var manager: IOHIDManager?
@@ -116,11 +112,6 @@ final class RemoteVoiceKeyMonitor {
     /// revoke unhealthy state cannot drive a restart loop.
     var isObserving: Bool { health.isObserving }
 
-    /// The reader is currently safe to trust as the F5 pre-marker. The coordinator
-    /// pushes this as `readerReady` for the standalone target; false fails the
-    /// local mic path closed.
-    var isHealthy: Bool { health.isHealthy }
-
     /// The present-device generation an input-report callback tags its report with,
     /// or `nil` when no device is present (so the report is dropped).
     fileprivate var currentReportGeneration: UInt64? { health.activeGeneration }
@@ -130,7 +121,7 @@ final class RemoteVoiceKeyMonitor {
         stopInternals()
         let opened = openManager()
         if opened { startPermissionMonitor() }
-        // The coordinator reads `isObserving`/`isHealthy` right after start(), so
+        // The coordinator reads `isObserving` right after start(), so
         // just snapshot the reported health here without notifying (a self-notify
         // would re-enter the coordinator).
         syncReportedHealth()
@@ -164,8 +155,7 @@ final class RemoteVoiceKeyMonitor {
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterInputReportCallback(manager, remoteVoiceKeyInputReport, context)
         // Track match/removal so a device that disconnects mid-press still emits a
-        // balancing `.up` (keeps the arbiter's remoteSourceActive from sticking)
-        // and a match open-failure fails the reader closed.
+        // balancing `.up` and a match open-failure fails the reader closed.
         IOHIDManagerRegisterDeviceMatchingCallback(manager, remoteVoiceKeyDeviceMatched, context)
         IOHIDManagerRegisterDeviceRemovalCallback(manager, remoteVoiceKeyDeviceRemoved, context)
         IOHIDManagerScheduleWithRunLoop(
@@ -214,8 +204,7 @@ final class RemoteVoiceKeyMonitor {
         permissionMonitor?.cancel()
         permissionMonitor = nil
         // Balance any in-flight press before tearing down: if F5 is still held
-        // when the reader stops, emit the `.up` so the arbiter's remoteSourceActive
-        // cannot stay stuck true.
+        // when the reader stops, emit the `.up` so the key cannot stay stuck down.
         forceReleaseVoiceKey()
         closeManager()
     }
@@ -225,8 +214,7 @@ final class RemoteVoiceKeyMonitor {
         // success; input reports then flow through `handleReport` tagged with that
         // generation. A failed match leaves the target device present but
         // unreadable: fail the reader closed (health flips false) WITHOUT tearing
-        // the watcher down, so the coordinator falls back to the other reader (or
-        // fails the local mic closed), and a later removal of this exact device can
+        // the watcher down, so the coordinator falls back to the other reader, and a later removal of this exact device can
         // recover health without a spinning re-open.
         switch health.matched(openSucceeded: result == kIOReturnSuccess) {
         case .ignored:
@@ -259,8 +247,7 @@ final class RemoteVoiceKeyMonitor {
         // The adopted device left: invalidate the device generation FIRST so any
         // late/queued report is dropped, THEN force-release — which invalidates the
         // gesture (even when no key is held, since this is a generation change) and,
-        // if F5 is held, emits a balancing `.up` so the local mic is not left
-        // suppressed. Guarded on identity so a removal for some other device is a
+        // if F5 is held, emits a balancing `.up` so the key is not left down. Guarded on identity so a removal for some other device is a
         // no-op.
         guard let activeDevice, CFEqual(activeDevice, device) else { return }
         _ = health.removed()
@@ -308,8 +295,7 @@ final class RemoteVoiceKeyMonitor {
 
     /// Polls Input Monitoring once per second while observing. On a runtime revoke
     /// it flips health to unhealthy immediately, balances a held F5 with an `.up`,
-    /// and notifies the coordinator (which pushes `readerReady=false` and stops any
-    /// running local capture). On restore it reopens the manager to genuinely
+    /// and notifies the coordinator. On restore it reopens the manager to genuinely
     /// re-verify — never re-blessing the stale manager — minting a fresh generation
     /// on the next match. The timer runs only between `start()` and `stop()`, so
     /// the feature-off path leaves no background poll.
