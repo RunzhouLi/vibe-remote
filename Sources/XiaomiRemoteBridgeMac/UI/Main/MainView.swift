@@ -53,7 +53,7 @@ struct MainView: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 24)
         .frame(minWidth: 720, minHeight: 640)
-        .background(Palette.background.ignoresSafeArea())
+        .background(WindowBackdrop().ignoresSafeArea())
         .onReceive(ticker) { _ in model.refreshPermissionGrants() }
     }
 
