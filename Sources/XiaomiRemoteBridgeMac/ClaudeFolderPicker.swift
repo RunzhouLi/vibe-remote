@@ -2,33 +2,30 @@ import AppKit
 import ApplicationServices
 
 /// Claude's new-session folder menu (recent folders, arrow keys, Return) has no
-/// shortcut, so it is opened through accessibility once ⌘N has drawn the composer.
+/// shortcut, so it is opened through accessibility.
 enum ClaudeFolderPicker {
-    /// The button reads "Folder: <path>", or "<name> +2, folder: <paths>" with several
-    /// folders, whatever folder is picked. Claude localizes only the word "folder".
+    /// Only the new-session composer has this button. It reads "Folder: <path>", or
+    /// "<name> +2, folder: <paths>" with several folders; Claude localizes only the word.
+    /// An open session labels its folder differently ("<name> ~/<parent>").
     private static let titleMarkers = ["folder:", "文件夹：", "文件夹:"]
-    private static let retryInterval: TimeInterval = 0.15
-    private static let maxAttempts = 14
 
-    static func open(attempt: Int = 0) {
+    /// Presses the folder button when the front Claude window is a new session.
+    /// Returns false when there is none, so the caller can start a session instead.
+    static func pressIfNewSession() -> Bool {
         guard let app = NSRunningApplication.runningApplications(
             withBundleIdentifier: ButtonBindingLayers.claudeDesktopBundleID
-        ).first else { return }
+        ).first else { return false }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
         // Electron builds its accessibility tree only for clients that ask for it.
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
-        if let window = element(root, kAXFocusedWindowAttribute), let button = folderButton(in: window, depth: 0) {
-            let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
-            AppLogger.shared.write("CLAUDE FOLDER PICKER pressed attempt=\(attempt) result=\(result.rawValue)")
-            return
-        }
-        guard attempt < maxAttempts else {
-            AppLogger.shared.write("CLAUDE FOLDER PICKER not found")
-            return
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + retryInterval) { open(attempt: attempt + 1) }
+        guard let window = element(root, kAXFocusedWindowAttribute),
+              let button = folderButton(in: window, depth: 0)
+        else { return false }
+        let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        AppLogger.shared.write("CLAUDE FOLDER PICKER pressed result=\(result.rawValue)")
+        return result == .success
     }
 
     private static func folderButton(in node: AXUIElement, depth: Int) -> AXUIElement? {

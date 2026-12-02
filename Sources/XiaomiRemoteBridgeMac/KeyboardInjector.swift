@@ -83,8 +83,11 @@ enum KeyboardInjector {
         case .claudeNewSession:
             postKey(code: 45, flags: .maskCommand)
         case .claudeNewSessionInFolder:
-            postKey(code: 45, flags: .maskCommand)
-            DispatchQueue.main.async { ClaudeFolderPicker.open() }
+            // A second press on the new-session page opens its folder menu. Walking
+            // Claude's accessibility tree takes a moment, so it stays off the main thread.
+            DispatchQueue.global(qos: .userInitiated).async {
+                if !ClaudeFolderPicker.pressIfNewSession() { postKey(code: 45, flags: .maskCommand) }
+            }
         case .mouseRightClick:
             return postRightClick()
         case .volumeUp:
