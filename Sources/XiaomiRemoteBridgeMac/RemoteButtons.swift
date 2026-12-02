@@ -160,7 +160,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .claudeSideChat: return "By the way 侧聊"
         case .claudeRecentSessions: return "最近会话"
         case .claudeNewSession: return "新建会话"
-        case .claudeNewSessionInFolder: return "新会话·选目录"
+        case .claudeNewSessionInFolder: return "新建会话，再按选目录"
         }
     }
 }
