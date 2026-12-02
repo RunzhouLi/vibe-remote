@@ -16,10 +16,11 @@ enum KeyboardInjector {
     /// commits by letting go.
     static func switcher(_ command: SwitcherCommand, in switcher: HeldSwitcher) {
         let flag = switcher.flag
+        let key = CGKeyCode(switcher.key.keyCode)
         switch command {
-        case .next: postKey(code: 48, flags: flag)
-        case .previous where switcher == .apps: postKey(code: 123, flags: flag)
-        case .previous: postKey(code: 48, flags: flag.union(.maskShift))
+        case .next: postKey(code: key, flags: flag)
+        case .previous where switcher.layout == .row: postKey(code: 123, flags: flag)
+        case .previous: postKey(code: key, flags: flag.union(.maskShift))
         case .cancel: postKey(code: 53, flags: flag)
         case .commit, .ignore: break
         }
@@ -72,22 +73,6 @@ enum KeyboardInjector {
             postKey(code: 109, flags: .maskShift)
         case .appSwitcher:
             postKey(code: 48, flags: .maskCommand)
-        case .claudeRecentSessions:
-            postKey(code: 48, flags: .maskControl)
-        case .claudeModelMenu:
-            postKey(code: 34, flags: [.maskCommand, .maskShift])
-        case .claudeEffortMenu:
-            postKey(code: 14, flags: [.maskCommand, .maskShift])
-        case .claudeSideChat:
-            postKey(code: 41, flags: .maskCommand)
-        case .claudeNewSession:
-            postKey(code: 45, flags: .maskCommand)
-        case .claudeNewSessionInFolder:
-            // A second press on the new-session page opens its folder menu. Walking
-            // Claude's accessibility tree takes a moment, so it stays off the main thread.
-            DispatchQueue.global(qos: .userInitiated).async {
-                if !ClaudeFolderPicker.pressIfNewSession() { postKey(code: 45, flags: .maskCommand) }
-            }
         case .mouseRightClick:
             return postRightClick()
         case .volumeUp:
@@ -108,17 +93,25 @@ enum KeyboardInjector {
         case let .preset(action): return send(action)
         case let .shortcut(chord): return send(chord, edge: nil)
         case .hardwareFn: return true
-        case let .recipe(recipe):
-            // Steps wait for the app to redraw, so they never run on the caller's thread.
-            DispatchQueue.global(qos: .userInitiated).async {
-                let outcomes = AXTree.run(recipe)
-                guard let failed = outcomes.last, !failed.isOK else { return }
-                NotificationCenter.default.post(
-                    name: .voiceShortcutFailed,
-                    object: "捷径「\(recipe.name)」第 \(outcomes.count) 步没完成，到按键页重新调试"
-                )
-            }
+        case .recipe, .builtinRecipe:
+            guard let recipe = binding.recipe else { return true }
+            run(recipe, shipped: binding.isShipped, then: nil)
             return true
+        }
+    }
+
+    /// Runs a recipe off the caller's thread (steps wait for the app to redraw),
+    /// then hands any switcher it ends in to `then` on the main thread.
+    static func run(_ recipe: Recipe, shipped: Bool, then: ((HeldSwitcher) -> Void)?) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = AXTree.run(recipe, shipped: shipped)
+            DispatchQueue.main.async {
+                if let stop = result.stop {
+                    NotificationCenter.default.post(name: .voiceShortcutFailed, object: "捷径「\(recipe.name)」\(stop)")
+                } else if let switcher = result.handOff {
+                    then?(switcher)
+                }
+            }
         }
     }
 
@@ -241,16 +234,21 @@ enum KeyboardInjector {
 
 private extension HeldSwitcher {
     var flag: CGEventFlags {
-        switch self {
-        case .apps: return .maskCommand
-        case .claudeSessions: return .maskControl
+        switch hold {
+        case .command: return .maskCommand
+        case .control: return .maskControl
+        case .option: return .maskAlternate
+        default: return .maskShift
         }
     }
 
+    /// The left-hand key of the held modifier.
     var modifierKey: CGKeyCode {
-        switch self {
-        case .apps: return 55
-        case .claudeSessions: return 59
+        switch hold {
+        case .command: return 55
+        case .control: return 59
+        case .option: return 58
+        default: return 56
         }
     }
 }

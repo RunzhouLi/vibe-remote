@@ -1,17 +1,13 @@
 import AppKit
 import ApplicationServices
 
-/// Reads an app's front window and acts on it for recipes. Generalizes what
-/// ClaudeFolderPicker does by hand for one button.
+/// Reads an app's front window through accessibility, for snapshots, pre-checks
+/// and runs.
 enum AXTree {
     /// Nodes with the elements they were read from, index for index.
     struct Live {
         let nodes: [AXNode]
         let elements: [AXUIElement]
-
-        func hits(_ match: ElementMatch) -> [Int] {
-            nodes.indices.filter { match.matches(nodes[$0]) }
-        }
     }
 
     static let maxDepth = 60
@@ -21,14 +17,10 @@ enum AXTree {
     static let modelLimit = 300
 
     static func read(app bundleID: String) -> Live? {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else { return nil }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.5)
-        // Electron builds its accessibility tree only for clients that ask for it,
-        // and the first read after asking can come back nearly empty.
-        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard let root = root(bundleID) else { return nil }
         let first = walk(root)
         guard let first, first.nodes.count < 5 else { return first }
+        // Electron builds its tree only after being asked, so the first read can be nearly empty.
         Thread.sleep(forTimeInterval: 0.5)
         return walk(root)
     }
@@ -38,57 +30,28 @@ enum AXTree {
         Array(live.nodes.filter(\.isActionable).prefix(modelLimit).map(\.forModel))
     }
 
-    /// Where each step points now, without doing anything. Frames are for the
-    /// elements found, to highlight them.
-    static func precheck(_ recipe: Recipe) -> (outcomes: [StepOutcome], frames: [CGRect]) {
-        guard let live = read(app: recipe.app) else {
-            return (recipe.steps.map { _ in .failed("读不到这个应用的窗口") }, [])
-        }
-        var frames: [CGRect] = []
-        let outcomes = recipe.steps.enumerated().map { index, step -> StepOutcome in
-            guard let match = step.match else { return .willSend }
-            let hits = live.hits(match)
-            if hits.count > 1 { return .ambiguous(hits.map { live.nodes[$0] }) }
-            guard let hit = hits.first else { return index == 0 ? .missing : .notYet }
-            frame(of: live.elements[hit]).map { frames.append($0) }
-            return .found(live.nodes[hit])
-        }
-        return (outcomes, frames)
+    /// The path `recipe` would take on the screen as it is now, without doing
+    /// anything, and the frames of the elements it would act on.
+    static func precheck(_ recipe: Recipe) -> (lines: [PlanLine], frames: [CGRect]) {
+        let live = read(app: recipe.app)
+        let lines = RecipePlanner.plan(recipe.steps, on: live?.nodes ?? [])
+        let frames = live.map { live in lines.compactMap { $0.target.flatMap { frame(of: live.elements[$0]) } } } ?? []
+        return (lines, frames)
     }
 
-    /// Runs the steps in order and stops at the first that fails. Call off the
-    /// main thread: steps wait for the app to redraw.
-    static func run(_ recipe: Recipe) -> [StepOutcome] {
-        var outcomes: [StepOutcome] = []
-        for step in recipe.steps {
-            let outcome = perform(step, app: recipe.app)
-            outcomes.append(outcome)
-            guard outcome.isOK else { break }
-            Thread.sleep(forTimeInterval: 0.15)
-        }
-        AppLogger.shared.write("VOICE SHORTCUT \(recipe.name) steps=\(outcomes.count)/\(recipe.steps.count) ok=\(outcomes.allSatisfy(\.isOK))")
-        return outcomes
+    /// Runs a recipe. Call off the main thread: steps wait for the app to redraw.
+    static func run(_ recipe: Recipe, shipped: Bool) -> RecipeRun {
+        let run = RecipeRunner(driver: LiveDriver(app: recipe.app), recipe: recipe, shipped: shipped).execute()
+        AppLogger.shared.write("RECIPE \(recipe.name) ok=\(run.succeeded) lines=\(run.lines.count)")
+        return run
     }
 
-    private static func perform(_ step: RecipeStep, app: String) -> StepOutcome {
-        switch step {
-        case let .keys(chord):
-            return KeyboardInjector.send(chord, edge: nil) ? .sent : .failed("发送按键失败，检查辅助功能权限")
-        case let .press(match):
-            guard let live = read(app: app) else { return .failed("读不到这个应用的窗口") }
-            let hits = live.hits(match)
-            if hits.count > 1 { return .ambiguous(hits.map { live.nodes[$0] }) }
-            guard let hit = hits.first else { return .missing }
-            let result = AXUIElementPerformAction(live.elements[hit], kAXPressAction as CFString)
-            return result == .success ? .found(live.nodes[hit]) : .failed("点击失败（\(result.rawValue)）")
-        case let .waitFor(match, timeoutMs):
-            let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-            repeat {
-                if let live = read(app: app), let hit = live.hits(match).first { return .found(live.nodes[hit]) }
-                Thread.sleep(forTimeInterval: 0.1)
-            } while Date() < deadline
-            return .missing
-        }
+    fileprivate static func root(_ bundleID: String) -> AXUIElement? {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else { return nil }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        return root
     }
 
     private static func walk(_ root: AXUIElement) -> Live? {
@@ -107,8 +70,7 @@ enum AXTree {
                 path: path
             ))
             elements.append(element)
-            let children = (value(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-            children.enumerated().forEach { visit($1, path: "\(path).\($0)", depth: depth + 1) }
+            children(element).enumerated().forEach { visit($1, path: "\(path).\($0)", depth: depth + 1) }
         }
         visit(window, path: "0", depth: 0)
         return Live(nodes: nodes, elements: elements)
@@ -127,19 +89,115 @@ enum AXTree {
         return CGRect(x: point.x, y: primary.frame.maxY - point.y - size.height, width: size.width, height: size.height)
     }
 
-    private static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    fileprivate static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         return value
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    fileprivate static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         value(element, attribute) as? String
     }
 
-    private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    fileprivate static func children(_ element: AXUIElement) -> [AXUIElement] {
+        (value(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    }
+
+    fileprivate static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = value(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
+    }
+}
+
+/// Drives the real app. Indexes refer to the latest `read()`.
+private final class LiveDriver: RecipeDriver {
+    private let app: String
+    private var elements: [AXUIElement] = []
+
+    init(app: String) {
+        self.app = app
+    }
+
+    var now: Date { Date() }
+
+    func read() -> [AXNode]? {
+        let live = AXTree.read(app: app)
+        elements = live?.elements ?? []
+        return live?.nodes
+    }
+
+    func press(_ index: Int) -> Bool {
+        AXUIElementPerformAction(elements[index], kAXPressAction as CFString) == .success
+    }
+
+    func focus(_ index: Int) -> Bool {
+        AXUIElementSetAttributeValue(elements[index], kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+    }
+
+    func scroll(_ index: Int) -> Bool {
+        AXUIElementPerformAction(elements[index], "AXScrollToVisible" as CFString) == .success
+    }
+
+    /// Inserts at the field's selection, so no keystroke (and no shortcut) is sent.
+    func type(_ text: String, into index: Int) -> Bool {
+        var settable: DarwinBoolean = false
+        let field = elements[index]
+        guard focus(index),
+              AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success,
+              settable.boolValue
+        else { return false }
+        return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+
+    func send(_ chord: KeyChord) -> Bool {
+        KeyboardInjector.send(chord, edge: nil)
+    }
+
+    /// Walks the menu bar by titles, or a menu that is already open.
+    func selectMenuItem(_ path: [String]) -> String? {
+        guard let root = AXTree.root(app) else { return "读不到这个应用" }
+        let bar = AXTree.element(root, kAXMenuBarAttribute).map { [$0] } ?? []
+        let open = AXTree.children(root).filter { AXTree.string($0, kAXRoleAttribute) == kAXMenuRole }
+        for start in [bar, open] where !start.isEmpty {
+            if let item = descend(from: start, path: path) {
+                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success ? nil : "选择菜单项被拒绝"
+            }
+        }
+        return "找不到菜单「\(path.joined(separator: " › "))」"
+    }
+
+    func isRunning(_ bundleID: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    func activate(_ bundleID: String) -> Bool {
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+            return running.activate(options: [])
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return false }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        return true
+    }
+
+    func pause(_ seconds: TimeInterval) {
+        Thread.sleep(forTimeInterval: seconds)
+    }
+
+    /// Each path title picks the matching item among the menu items under the
+    /// current level, looking through the menu that holds them.
+    private func descend(from level: [AXUIElement], path: [String]) -> AXUIElement? {
+        guard let title = path.first else { return nil }
+        let items = level.flatMap { element -> [AXUIElement] in
+            AXTree.children(element).flatMap { child in
+                AXTree.string(child, kAXRoleAttribute) == kAXMenuRole ? AXTree.children(child) : [child]
+            }
+        }
+        // An exact title wins, so "显示" picks the View menu rather than "显示历史记录".
+        let titled = items.map { ($0, AXTree.string($0, kAXTitleAttribute) ?? "") }
+        guard let item = (titled.first { $0.1.caseInsensitiveCompare(title) == .orderedSame }
+            ?? titled.first { $0.1.localizedCaseInsensitiveContains(title) })?.0
+        else { return nil }
+        return path.count == 1 ? item : descend(from: [item], path: Array(path.dropFirst()))
     }
 }
 
@@ -151,12 +209,7 @@ enum ElementHighlight {
     static func show(_ frames: [CGRect], seconds: TimeInterval = 2.5) {
         windows.forEach { $0.orderOut(nil) }
         windows = frames.map { frame in
-            let window = NSWindow(
-                contentRect: frame.insetBy(dx: -4, dy: -4),
-                styleMask: .borderless,
-                backing: .buffered,
-                defer: false
-            )
+            let window = NSWindow(contentRect: frame.insetBy(dx: -4, dy: -4), styleMask: .borderless, backing: .buffered, defer: false)
             window.isOpaque = false
             window.backgroundColor = .clear
             window.level = .statusBar
@@ -181,6 +234,6 @@ enum ElementHighlight {
 }
 
 extension Notification.Name {
-    /// Posted with a message when a saved voice shortcut cannot finish.
+    /// Posted with a message when a saved shortcut cannot finish.
     static let voiceShortcutFailed = Notification.Name("VoiceShortcutFailed")
 }

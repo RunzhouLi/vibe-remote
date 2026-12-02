@@ -38,6 +38,7 @@ test -f "$APP/Contents/Resources/VibeRemote.icns"
 test -f "$APP/Contents/Resources/device-profiles/xiaomi-rc003.json"
 test -f "$APP/Contents/Resources/device-profiles/xiaomi-arn9.json"
 test -f "$APP/Contents/Resources/device-profiles/dji-mic-2.json"
+cmp -s "$ROOT/Resources/recipes/builtin.json" "$APP/Contents/Resources/recipes/builtin.json"
 test -f "$ENTITLEMENTS"
 cmp -s \
   "$ROOT/device-profiles/xiaomi-rc003.json" \
@@ -115,7 +116,7 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   done
 fi
 
-EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/_CodeSignature/CodeResources'
+EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/Resources/recipes/builtin.json\nContents/_CodeSignature/CodeResources'
 ACTUAL_FILES="$(find "$APP/Contents" -type f -print | sed "s#^$APP/##" | LC_ALL=C sort)"
 NOTARIZED_EXPECTED_FILES=$'Contents/CodeResources\n'"$EXPECTED_FILES"
 if [[ "$ACTUAL_FILES" = "$NOTARIZED_EXPECTED_FILES" ]]; then

@@ -28,7 +28,7 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/DiagnosticsChecklist.swift" \
   "$ROOT/Tests/SelfTest/main.swift" \
   -o "$OUTPUT"
-OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" "$OUTPUT"
+OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" OVB_RECIPES_DIR="$ROOT/Resources/recipes" "$OUTPUT"
 
 python3 "$ROOT/scripts/validate-device-profiles.py"
 

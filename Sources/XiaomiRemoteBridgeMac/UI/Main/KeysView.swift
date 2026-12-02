@@ -290,9 +290,11 @@ struct KeysView: View {
         let actions = trigger == .tap(.microphone)
             ? [item(ButtonBinding.hardwareFn.displayName, .hardwareFn), item("无动作", .preset(.disabled))]
             : [PointerMenu.Item(title: "无动作", isOn: current?.isDisabled ?? true) { clear(trigger) }] +
-            ButtonAction.allCases.filter { $0 != .disabled && !$0.isClaude }.map { item($0.displayName, .preset($0)) }
-        let claude = ButtonAction.allCases.filter(\.isClaude).map { item("Claude：\($0.displayName)", .preset($0)) }
-        let sections = [actions, claude, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
+            ButtonAction.allCases.filter { $0 != .disabled }.map { item($0.displayName, .preset($0)) }
+        let shipped = BuiltinRecipes.all.map { entry in
+            item("\(AppIdentity(bundleID: entry.recipe.app).name)：\(entry.recipe.name)", .builtinRecipe(entry.id))
+        }
+        let sections = [actions, shipped, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
         guard let app = layerApp else { return sections }
         return sections + [voiceShortcuts(for: trigger, app: app, current: current, item: item), [
             PointerMenu.Item(title: "和所有应用一样", isOn: settings.bindingLayers.appOverrides[app]?[trigger] == nil) {
@@ -316,9 +318,11 @@ struct KeysView: View {
         let unique = saved.reduce(into: [Recipe]()) { list, recipe in
             if !list.contains(where: { $0.id == recipe.id }) { list.append(recipe) }
         }
+        // A shipped recipe is read-only: reworking it starts the user's own copy.
         let rework: [PointerMenu.Item] = {
-            guard case let .recipe(recipe)? = current else { return [] }
-            return [PointerMenu.Item(title: "重新调试「\(recipe.name)」…") {
+            guard let recipe = current?.recipe, recipe.app == app else { return [] }
+            let title = current?.isShipped == true ? "复制「\(recipe.name)」为我的捷径…" : "重新调试「\(recipe.name)」…"
+            return [PointerMenu.Item(title: title) {
                 composing = Composing(trigger: trigger, app: app, editing: recipe)
             }]
         }()

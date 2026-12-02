@@ -89,6 +89,9 @@ ditto --norsrc --noextattr --noqtn --noacl \
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/device-profiles" \
   "$APP_DIR/Contents/Resources/device-profiles"
+ditto --norsrc --noextattr --noqtn --noacl \
+  "$ROOT/Resources/recipes" \
+  "$APP_DIR/Contents/Resources/recipes"
 if [[ "$RELEASE_SIGN" -eq 1 ]]; then
   print "codesign identity: Developer ID Application (release)"
   codesign \
