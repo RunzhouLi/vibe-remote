@@ -105,7 +105,9 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         }
         monitor.layerAtGestureStart = { [weak self] in
             guard let self else { return [:] }
-            return self.settings.bindingLayers.layer(for: self.frontmostBundleID)
+            let layer = self.settings.bindingLayers.layer(for: self.frontmostBundleID)
+            // Focus inside a window stays put when the user switches apps; the keys follow the app in front.
+            return AskPanelKeys.focused && NSApp.isActive ? AskPanelKeys.layer(over: layer) : layer
         }
         monitor.onToggleMicrophone = { [weak self] in
             self?.onToggleMicrophone?()

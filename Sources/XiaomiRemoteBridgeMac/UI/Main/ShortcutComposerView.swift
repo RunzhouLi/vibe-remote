@@ -1,4 +1,5 @@
 import AppKit
+import AskSurface
 import Security
 import SwiftUI
 
@@ -33,6 +34,8 @@ final class ShortcutComposer: ObservableObject {
     /// The UI summary waiting for the user's consent before the first send.
     @Published private(set) var pendingConsent: [AXNode]?
     @Published private(set) var expiryNote = ""
+    /// The model's `ask_user` options, waiting for the user to pick one.
+    @Published private(set) var ask: [(label: String, match: ElementMatch)]?
 
     private var endpoint: ModelEndpoint?
     private var session: ShortcutSession?
@@ -97,6 +100,8 @@ final class ShortcutComposer: ObservableObject {
             await start(said: said, nodes: nodes)
             return
         }
+        // A panel left open is answered by `latestReport`'s default: the user spoke instead.
+        ask = nil
         entries.append(.said(said))
         draft = ""
         session.recordFeedback(results: latestReport, said: said, at: Date())
@@ -151,6 +156,38 @@ final class ShortcutComposer: ObservableObject {
 
     func cancel() {
         session = nil
+        ask = nil
+    }
+
+    /// Outlines what option `match` finds on screen now; returns how many it finds.
+    func highlight(_ match: ElementMatch) async -> Int {
+        let found = await Self.offMain { AXTree.locate(app: self.app, match: match) }
+        ElementHighlight.show(found.frames, seconds: 1.5)
+        return found.hits
+    }
+
+    func pick(_ index: Int) async {
+        guard let ask, let session, ask.indices.contains(index) else { return }
+        self.ask = nil
+        let option = ask[index]
+        let hits = await Self.offMain { AXTree.locate(app: self.app, match: option.match).hits }
+        AppLogger.shared.write("ASK picked")
+        entries.append(.said(option.label))
+        session.recordFeedback(results: ShortcutSession.pickResult(label: option.label, match: option.match, hits: hits), said: "请按用户的选择继续。", at: Date())
+        await generate(retry: true)
+    }
+
+    /// "None of these": no model call; the user's next words follow the answer.
+    func declineAsk() {
+        guard ask != nil else { return }
+        ask = nil
+        AppLogger.shared.write("ASK none")
+        entries.append(.said("都不是"))
+        latestReport = ShortcutSession.noneResult
+    }
+
+    func dismissAsk() {
+        ask = nil
     }
 
     /// Called every few seconds while the window is open.
@@ -161,6 +198,7 @@ final class ShortcutComposer: ObservableObject {
         }
         if session.isExpired(at: now) {
             self.session = nil
+            ask = nil
             draft = session.request
             entries = [.note("调试会话已过期并清除，需求原文还在输入框里，可以重新开始")]
             latest = nil
@@ -194,11 +232,11 @@ final class ShortcutComposer: ObservableObject {
             AppLogger.shared.write("SHORTCUT \(app) model=\(model) \(outcome) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
         }
         do {
-            let reply = try await ModelProvider.callTool(
+            let reply = try await ModelProvider.complete(
                 endpoint,
                 model: model,
                 messages: session.messages,
-                tool: ShortcutSession.tool
+                tools: session.tools
             )
             let call: ToolCall
             switch reply {
@@ -209,6 +247,11 @@ final class ShortcutComposer: ObservableObject {
                 return
             case let .call(found):
                 call = found
+            }
+            if call.function.name == ShortcutSession.askToolName {
+                log("result=ask")
+                await askUser(call, session: session, retry: retry)
+                return
             }
             let parsed = Recipe.parse(
                 arguments: Data(call.function.arguments.utf8),
@@ -241,6 +284,38 @@ final class ShortcutComposer: ObservableObject {
         }
     }
 
+    /// Shows the model's panel once A2UI accepts its shape and every option names
+    /// one element of the snapshot; otherwise asks the model to fix it, once.
+    private func askUser(_ call: ToolCall, session: ShortcutSession, retry: Bool) async {
+        session.recordAnswer(call, recipe: nil)
+        let parsed = AskSurface.parse(arguments: Data(call.function.arguments.utf8))
+        let options = parsed.panel?.options.map { option in
+            (label: option.label, match: ElementMatch(role: option.role, identifier: option.identifier, titleContains: option.titleContains))
+        } ?? []
+        let problems = parsed.panel == nil ? parsed.problems : ShortcutSession.askProblems(options: options, against: session.snapshot)
+        let offered = session.offersAsk
+        session.recordAsk(valid: problems.isEmpty)
+        if offered, !session.offersAsk { AppLogger.shared.write("ASK disabled") }
+        guard problems.isEmpty else {
+            AppLogger.shared.write("ASK invalid problems=\(problems.count)")
+            let report = "面板无效：\n" + problems.map { "- \($0)" }.joined(separator: "\n")
+            guard retry else {
+                // The question is still worth asking: shown as text, it is answered by voice.
+                latestReport = report + "\n面板没有显示，问题已作为文字给用户看。"
+                entries.append(parsed.question.map(Entry.reply) ?? .note("模型想让你选一个元素，但面板写错了。直接说明要操作哪个元素吧"))
+                return
+            }
+            let next = session.offersAsk ? "请修正面板，或直接调用 save_recipe。" : "ask_user 已停用。请直接调用 save_recipe，或用文字提问。"
+            session.recordFeedback(results: report, said: next, at: Date())
+            await generate(retry: false)
+            return
+        }
+        AppLogger.shared.write("ASK shown options=\(options.count)")
+        latestReport = "用户没有在面板里选择，直接补充了说明"
+        parsed.question.map { entries.append(.reply($0)) }
+        ask = options
+    }
+
     /// Pre-checks a new version against the live app and highlights its targets.
     private func show(_ recipe: Recipe) async {
         let check = await Self.offMain { AXTree.precheck(recipe) }
@@ -265,6 +340,7 @@ struct ShortcutComposerView: View {
     let onSave: (Recipe) -> Void
     let onClose: () -> Void
     @State private var showsEndpoint = false
+    @FocusState private var inputFocused: Bool
     private let ticker = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -316,25 +392,37 @@ struct ShortcutComposerView: View {
     }
 
     private var transcript: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if composer.entries.isEmpty {
-                    Text("说出你想让这个手势做什么，比如「打开新建会话的目录菜单」。生成后会先在 \(composer.appName) 里框出要点的元素，你可以试一次，不满意就接着说哪里不对。")
-                        .font(.system(size: 14))
-                        .foregroundColor(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if composer.entries.isEmpty {
+                        Text("说出你想让这个手势做什么，比如「打开新建会话的目录菜单」。生成后会先在 \(composer.appName) 里框出要点的元素，你可以试一次，不满意就接着说哪里不对。")
+                            .font(.system(size: 14))
+                            .foregroundColor(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(Array(composer.entries.enumerated()), id: \.offset) { _, entry in
+                        row(entry)
+                    }
+                    if let options = composer.ask {
+                        AskPanelView(options: options, composer: composer) {
+                            composer.declineAsk()
+                            inputFocused = true
+                        }
+                        .id("ask")
+                    }
+                    if !composer.busy.isEmpty {
+                        Text(composer.busy)
+                            .font(.system(size: 13))
+                            .foregroundColor(Palette.muted)
+                    }
                 }
-                ForEach(Array(composer.entries.enumerated()), id: \.offset) { _, entry in
-                    row(entry)
-                }
-                if !composer.busy.isEmpty {
-                    Text(composer.busy)
-                        .font(.system(size: 13))
-                        .foregroundColor(Palette.muted)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .onChange(of: composer.ask != nil) { _, shown in
+                if shown { withAnimation { proxy.scrollTo("ask", anchor: .bottom) } }
+            }
         }
         .card()
     }
@@ -431,6 +519,10 @@ struct ShortcutComposerView: View {
             )
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 15))
+            .focused($inputFocused)
+            .onChange(of: composer.draft) { _, text in
+                if !text.isEmpty { composer.dismissAsk() }
+            }
             Button(composer.hasSession ? "发送反馈" : "生成") { Task { await composer.send() } }
                 .disabled(!composer.busy.isEmpty || composer.draft.trimmingCharacters(in: .whitespaces).isEmpty)
         }
@@ -491,6 +583,93 @@ struct ShortcutComposerView: View {
         case .failed: return Palette.broken
         case .pending, .skipped: return Palette.muted
         }
+    }
+}
+
+/// The model's `ask_user` options plus "none of these". Up and down move and
+/// outline the option's element on screen, Return picks, Escape is "none of
+/// these"; the remote's keys arrive as these presses (see `AskPanelKeys`).
+private struct AskPanelView: View {
+    let options: [(label: String, match: ElementMatch)]
+    let composer: ShortcutComposer
+    let onNone: () -> Void
+    @State private var current = 0
+    /// What each visited option finds on screen now, which may differ from the snapshot.
+    @State private var hits: [Int: Int] = [:]
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(0...options.count, id: \.self) { index in
+                HStack(spacing: 10) {
+                    Image(systemName: index == current ? "largecircle.fill.circle" : "circle")
+                        .foregroundColor(index == current ? Palette.accent : Palette.muted)
+                    Text(index < options.count ? options[index].label : "都不是")
+                        .font(.system(size: 14))
+                        .foregroundColor(Palette.ink)
+                    if let found = hits[index], found != 1 {
+                        Text(found == 0 ? "界面里找不到" : "命中多个")
+                            .font(.system(size: 12))
+                            .foregroundColor(Palette.attention)
+                    }
+                    Spacer()
+                    if index < options.count {
+                        Text(options[index].match.summary)
+                            .font(.system(size: 12))
+                            .foregroundColor(Palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(index == current && focused ? Palette.accent.opacity(0.18) : Color.clear)
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    current = index
+                    choose()
+                }
+            }
+        }
+        // Plain .focusable() only takes focus when the system's keyboard navigation
+        // setting is on; .edit takes it the way a text field always does.
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        .focused($focused)
+        .onChange(of: focused) { _, now in AskPanelKeys.focused = now }
+        // Focus set in onAppear is lost: the window is not key yet. Ask again once it is.
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true }
+            move(0)
+        }
+        .onDisappear { AskPanelKeys.focused = false }
+        .onMoveCommand { direction in
+            switch direction {
+            case .up: move(-1)
+            case .down: move(1)
+            default: break
+            }
+        }
+        .onKeyPress(.return) {
+            choose()
+            return .handled
+        }
+        .onExitCommand(perform: onNone)
+    }
+
+    private func move(_ step: Int) {
+        current = (current + step + options.count + 1) % (options.count + 1)
+        guard current < options.count else { return }
+        let index = current
+        Task { hits[index] = await composer.highlight(options[index].match) }
+    }
+
+    private func choose() {
+        guard current < options.count else { return onNone() }
+        let index = current
+        Task { await composer.pick(index) }
     }
 }
 

@@ -1005,6 +1005,20 @@ check(
         defaultLayers.binding(for: .hold(.tv), app: claudeApp) == .preset(.toggleMicrophone),
     "an app override wins only for its own app and trigger; everything else follows global"
 )
+let rebound = ButtonBindingLayers.defaults.layer(for: nil).merging([
+    .tap(.up): .preset(.volumeUp),
+    .hold(.ok): .builtinRecipe("claude.sideChat"),
+    .doubleTap(.down): .preset(.showDesktop),
+]) { _, new in new }
+let panelLayer = AskPanelKeys.layer(over: rebound)
+check(
+    panelLayer[.tap(.up)] == .preset(.arrowUp) && panelLayer[.tap(.down)] == .preset(.arrowDown) &&
+        panelLayer[.tap(.ok)] == .preset(.returnKey) && panelLayer[.tap(.back)] == .preset(.escape) &&
+        panelLayer[.hold(.ok)] == nil && panelLayer[.doubleTap(.down)] == nil &&
+        panelLayer[.tap(.microphone)] == rebound[.tap(.microphone)] && panelLayer[.tap(.left)] == rebound[.tap(.left)] &&
+        panelLayer[.hold(.tv)] == rebound[.hold(.tv)],
+    "the ask panel fixes up, down, OK and back to arrows, Return and Escape with no hold or double tap, and leaves every other key to its layer"
+)
 check(
     ButtonBindingLayers(global: [:], appOverrides: [:]).binding(for: .tap(.back), app: nil) == nil &&
         defaultLayers.binding(for: .hold(.ok), app: nil) == nil,
@@ -2348,6 +2362,47 @@ do {
             wire.contains(#""tool_call_id":"call_1""#) && !wire.contains("toolCallId") &&
             ShortcutSession.systemPrompt.contains("repeat") && !ShortcutSession.systemPrompt.contains("switcher"),
         "recipes: turns keep a fixed prefix, answer each tool call in OpenAI form, and the model is told every step but switcher"
+    )
+
+    let menus = [
+        AXNode(role: "AXPopUpButton", title: "模型：Opus 5.5 中等", path: "0.1"),
+        AXNode(role: "AXPopUpButton", title: "用量：每周 · 所有模型", path: "0.2"),
+        AXNode(role: "AXButton", title: "发送", path: "0.3"),
+    ]
+    let modelMenu = ElementMatch(role: "AXPopUpButton", titleContains: ["模型：Opus", "Model: Opus"])
+    let usage = ElementMatch(role: "AXPopUpButton", titleContains: ["用量："])
+    let anyModel = ElementMatch(role: "AXPopUpButton", titleContains: ["模型"])
+    let missing = ElementMatch(role: "AXButton", titleContains: ["设置"])
+    let tooWide = ShortcutSession.askProblems(options: [("模型菜单", anyModel), ("设置", missing)], against: menus)
+    let same = ShortcutSession.askProblems(options: [("模型菜单", modelMenu), ("还是模型菜单", ElementMatch(role: "AXPopUpButton", titleContains: ["Opus"]))], against: menus)
+    check(
+        ShortcutSession.askProblems(options: [("模型菜单", modelMenu), ("用量面板", usage)], against: menus).isEmpty &&
+            tooWide == [
+                "AMBIGUOUS 候选 1：命中 2 个元素（AXPopUpButton「模型：Opus 5.5 中等」 @0.1、AXPopUpButton「用量：每周 · 所有模型」 @0.2），需要更具体",
+                "NOT_FOUND 候选 2：在界面里找不到元素",
+            ] &&
+            same == ["AMBIGUOUS 候选 1 和 2 命中同一个元素（AXPopUpButton「模型：Opus 5.5 中等」 @0.1）"],
+        "recipes: each ask_user option names exactly one element of the snapshot, and no two name the same one"
+    )
+    check(
+        ShortcutSession.pickResult(label: "模型菜单（Opus 5.5 中等）", match: modelMenu, hits: 1) ==
+            "用户选了：模型菜单（Opus 5.5 中等）\nmatch：{\"role\":\"AXPopUpButton\",\"titleContains\":[\"模型：Opus\",\"Model: Opus\"]}\n当前界面命中 1 个" &&
+            ShortcutSession.noneResult == "用户表示都不是，请等待用户补充说明",
+        "recipes: the user's pick goes back to the model with its match, ready to paste into a recipe"
+    )
+    let asking = ShortcutSession(app: "com.example", appName: "Example", request: "打开模型菜单", snapshot: menus, now: t0)
+    func toolNames() -> [String] { asking.tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String } }
+    let offeredAtStart = toolNames()
+    let askPrompt = asking.messages
+    asking.recordAsk(valid: false)
+    asking.recordAsk(valid: true)
+    asking.recordAsk(valid: false)
+    let afterReset = toolNames()
+    asking.recordAsk(valid: false)
+    check(
+        offeredAtStart == ["save_recipe", "ask_user"] && afterReset == offeredAtStart && toolNames() == ["save_recipe"] &&
+            !asking.offersAsk && asking.messages == askPrompt && ShortcutSession.systemPrompt.contains("ask_user"),
+        "recipes: two rejected panels in a row stop offering ask_user for the session, a good panel resets the count, and the prompt never changes"
     )
 
     let models = try? ModelProvider.decoder.decode([ModelInfo].self, from: Data(#"[{"id":"a","display_name":"A","tool_call":true},{"id":"b","tool_call":false},{"id":"c","supported_parameters":["tools"]},{"id":"e"}]"#.utf8))

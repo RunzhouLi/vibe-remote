@@ -40,11 +40,25 @@ if [[ "$RELEASE_SIGN" -eq 1 ]]; then
   fi
 fi
 
+# SwiftPM writes the build directory into the binary as the fallback path of the
+# resource-bundle accessors it generates for A2UI and swift-json-schema. Building
+# under the per-user temporary directory keeps the home folder, and the user name
+# in it, out of the shipped app. The app never loads those bundles. Each triple
+# gets its own directory: after switching triples in one, the next build fails
+# with "command ... not registered" since A2UI added a build plugin.
+SCRATCH_ROOT="${TMPDIR:-/private/tmp/}"
+SCRATCH_ROOT="${SCRATCH_ROOT%/}/vibe-remote-build"
+swift_build() {
+  local scratch="$1"
+  shift
+  xcrun swift build -c "$CONFIGURATION" --scratch-path "$SCRATCH_ROOT/$scratch" "$@"
+}
+
 if [[ "$UNIVERSAL" -eq 1 ]]; then
-  xcrun swift build -c "$CONFIGURATION" --triple arm64-apple-macosx11.0
-  ARM64_BIN_DIR="$(xcrun swift build -c "$CONFIGURATION" --triple arm64-apple-macosx11.0 --show-bin-path)"
-  xcrun swift build -c "$CONFIGURATION" --triple x86_64-apple-macosx11.0
-  X86_64_BIN_DIR="$(xcrun swift build -c "$CONFIGURATION" --triple x86_64-apple-macosx11.0 --show-bin-path)"
+  swift_build arm64 --triple arm64-apple-macosx14.0
+  ARM64_BIN_DIR="$(swift_build arm64 --triple arm64-apple-macosx14.0 --show-bin-path)"
+  swift_build x86_64 --triple x86_64-apple-macosx14.0
+  X86_64_BIN_DIR="$(swift_build x86_64 --triple x86_64-apple-macosx14.0 --show-bin-path)"
 
   UNIVERSAL_BIN="$ROOT/.build/universal-$CONFIGURATION/$APP_NAME"
   mkdir -p "${UNIVERSAL_BIN:h}"
@@ -55,8 +69,8 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   # The vendored xcframework slice is already universal.
   FRAMEWORK_SOURCE="$ARM64_BIN_DIR/Sparkle.framework"
 else
-  xcrun swift build -c "$CONFIGURATION"
-  BIN_DIR="$(xcrun swift build -c "$CONFIGURATION" --show-bin-path)"
+  swift_build host
+  BIN_DIR="$(swift_build host --show-bin-path)"
   BIN_PATH="$BIN_DIR/$APP_NAME"
   FRAMEWORK_SOURCE="$BIN_DIR/Sparkle.framework"
 fi
@@ -82,6 +96,10 @@ ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/Contents/Resources/THIRD_PARTY_NOTICES.md"
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/Resources/Sparkle-LICENSE.txt" "$APP_DIR/Contents/Resources/Sparkle-LICENSE.txt"
+ditto --norsrc --noextattr --noqtn --noacl \
+  "$ROOT/Resources/A2UI-LICENSE.txt" "$APP_DIR/Contents/Resources/A2UI-LICENSE.txt"
+ditto --norsrc --noextattr --noqtn --noacl \
+  "$ROOT/Resources/swift-json-schema-LICENSE.txt" "$APP_DIR/Contents/Resources/swift-json-schema-LICENSE.txt"
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/COPYRIGHT" "$APP_DIR/Contents/Resources/COPYRIGHT"
 ditto --norsrc --noextattr --noqtn --noacl \

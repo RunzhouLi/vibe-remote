@@ -1,6 +1,6 @@
 # 口述生成无障碍捷径（规格草案）
 
-状态：首版、第二、第三阶段已实现 · 2026-12-02；第四、第五阶段为草案 · 2026-12-03
+状态：首版、第二、第三阶段已实现 · 2026-12-02；第五阶段已实现、待真机验收 · 2026-12-03；第四阶段为草案
 
 ## 背景
 
@@ -501,7 +501,7 @@ Google 的 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 解决的是「
 - 自测：同一版本目录两次生成的系统提示和 Schema 逐字节相同。
 - 真机：故意说一个标题差一个字的需求，确认 `NOT_FOUND` 附上的候选元素能让模型在第二轮改对。
 
-## 第五阶段：模型反问（草案，2026-12-03）
+## 第五阶段：模型反问（已实现，待真机验收，2026-12-03）
 
 ### 背景
 
@@ -560,7 +560,9 @@ Google 的 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 解决的是「
 
 一个面板最多 8 个组件。「都不是」由应用自动加在候选末尾，不由模型声明。
 
-组件和字段的说明由清单生成后拼进系统提示，和第四阶段的步骤目录一样，同一版本逐字节固定。
+组件和字段的说明连同一个完整的示例面板，以固定文字写在系统提示里，同一版本逐字节固定。没有从清单生成：`scripts/test.sh` 用 `swiftc` 直接编译会话代码，链接不到 A2UI。`ask_user` 停用后系统提示不变，只是不再提供这个工具，以免提示缓存失效。
+
+清单不开放 A2UI 的任何函数：面板用不到，基础清单的 `pluralize` 还要读应用不带的资源包。
 
 ### 3. 两层校验
 
@@ -576,7 +578,7 @@ INVALID_SURFACE /components/2/action：Required property 'action' is missing
 AMBIGUOUS 候选 2：命中 2 个元素（AXPopUpButton「模型：Opus 5.5 中等」@…、AXPopUpButton「用量：每周 · 所有模型」@…），需要更具体
 ```
 
-`INVALID_SURFACE` 是这一阶段新增的代码，附 A2UI 的错误码和 JSON 指针。重试仍然失败时，不显示面板，把模型写的问题文字作为普通回复显示，用户照常口述回答。
+`INVALID_SURFACE` 是这一阶段新增的代码，附 A2UI 的错误码和 JSON 指针。A2UI 管不到的三项由应用自己检查，用自己的错误码：只接受一条 `createSurface` 加一条 `updateComponents`（`UNSUPPORTED_MESSAGE`）、最多 8 个组件（`TOO_MANY_COMPONENTS`）、根必须是只含 Text 和一个 ElementChoice 的 Column 且问题不超过 80 字（`BAD_LAYOUT`）。布局只在 A2UI 校验通过后检查，一个错误只报一次。A2UI 的 `INTEGRITY_ERROR`（引用不存在的组件）不带 JSON 指针。重试仍然失败时，不显示面板，把模型写的问题文字作为普通回复显示，用户照常口述回答。
 
 **按会话降级**：同一个调试会话里，`ask_user` 连续两次校验失败（含重试）后，本会话不再提供这个工具，只保留 `save_recipe` 和文字回答，并在运行日志里记一行。这样小模型不必单独列入名单，也不会反复浪费请求：Flash Lite 的实测就是这种情况。
 
@@ -585,7 +587,7 @@ AMBIGUOUS 候选 2：命中 2 个元素（AXPopUpButton「模型：Opus 5.5 中�
 - 面板显示在调试窗口的对话列表底部，问题在上，候选在下。
 - 打开时焦点直接落在候选列表上：用 `.focusable(interactions: .edit)`，窗口成为 key window 后再设置焦点。
 - ↑↓ 在候选间移动，到头后循环；确定键选中；返回键等同于「都不是」。
-- 这四个键不走按键图层。Vibe Remote 自己在前台时用的是全局图层（设置里不能给自己单独加一层），而全局图层的默认值里返回键是 ⌫、Esc 在电源键上，用户还可能改过上下和确定。所以面板拿到焦点期间，`BridgeAppModel` 收到上、下、确定、返回的单击时不查图层，直接交给面板；面板失去焦点或关闭后恢复按图层处理。其余按键，包括按住语音键说话，照常按全局图层。
+- 这四个键不走按键图层。Vibe Remote 自己在前台时用的是全局图层（设置里不能给自己单独加一层），而全局图层的默认值里返回键是 ⌫、Esc 在电源键上，用户还可能改过上下和确定。所以面板拿到焦点、且 Vibe Remote 在前台期间，`BridgeAppModel` 在手势开始时取到的图层里，这四个键的单击固定为 ↑、↓、回车、Esc，它们的长按和双击去掉（单击不用再等着分辨），面板照常按键盘处理（`AskPanelKeys`）；面板失去焦点、关闭或切到别的应用后恢复原来的图层。其余按键，包括按住语音键说话，照常按全局图层。
 - 每次移动后按当前界面实时匹配这一项的 `match`，用现有的 `ElementHighlight` 框出元素 1.5 秒。命中数不是 1 时（界面在生成之后变了），这一项标出「界面里找不到」或「命中多个」，仍然可以选，回传时一并告诉模型。
 - 列表右侧用淡色小字显示元素的角色和标题片段，不显示 path。
 
@@ -615,18 +617,18 @@ match：{"role":"AXPopUpButton","titleContains":["模型：Opus","Model: Opus"]}
 | --- | --- |
 | `Package.swift` | `swift-tools-version` 6.1，`platforms` 改为 `.macOS(.v14)`；精确锁定 `a2ui-project/a2ui` 的版本，只依赖 `A2UISwiftCore` 和 `BasicCatalog`；`swift-json-schema` 只用来构造自定义组件的 Schema，跟随 A2UI 锁定的小版本 |
 | `Resources/Info.plist` | `LSMinimumSystemVersion` 改为 `14.0` |
-| `scripts/build-app.sh` | 构建三元组从 `macosx11.0` 改为 `macosx14.0` |
+| `scripts/build-app.sh` | 构建三元组从 `macosx11.0` 改为 `macosx14.0`。每个三元组在 `$TMPDIR/vibe-remote-build/` 下用自己的构建目录：SwiftPM 会把构建目录写进依赖资源包的访问代码，放在主目录下会让用户名进入二进制，`verify-app.sh` 会拒绝；同一目录里切换三元组时 A2UI 的构建插件会报错。资源包不放进应用，运行时用不到（藏起资源包后全部用例照样通过）；另外复制 A2UI 和 swift-json-schema 的许可证全文 |
 | `scripts/verify-app.sh` | 期望的最低版本改为 `14.0` |
 | `scripts/install.sh` | 版本检查改为 14，提示「需要 macOS 14 或更高版本」 |
 | README | 系统要求改为 macOS 14+ |
-| `THIRD_PARTY_NOTICES.md` | 增加随应用分发的 A2UI（Apache-2.0）、swift-collections（Apache-2.0）和 swift-json-schema（MIT）的声明；swift-syntax 只在编译期展开宏，不进入应用。Apache-2.0 与本项目的 GPL-3.0-only 兼容 |
+| `THIRD_PARTY_NOTICES.md` | 增加随应用分发的 A2UI（Apache-2.0）、swift-collections（Apache-2.0）和 swift-json-schema（MIT）的声明；swift-syntax 只在编译期展开宏，不进入应用。A2UI 和 swift-json-schema 的许可证全文随应用分发（`Resources/A2UI-LICENSE.txt`、`Resources/swift-json-schema-LICENSE.txt`）；swift-collections 带 Runtime Library Exception，编译进二进制后不要求附全文。Apache-2.0 与本项目的 GPL-3.0-only 兼容 |
 
 发布时检查 `appcast.xml` 里新版本带有 `sparkle:minimumSystemVersion` 为 `14.0`。`generate_appcast` 会从应用的 `LSMinimumSystemVersion` 读取这个值，这样 macOS 11–13 的用户不会收到装不上的更新。
 
 `scripts/test.sh` 用 `swiftc` 直接编译源文件，链接不到 Swift 包，所以：
 
 - 语义校验、反馈文本和按会话降级写成不依赖 A2UI 的纯 Swift 代码，纳入现有自测。
-- 结构校验的用例放在 `Tests/fixtures/ask/` 下（合法面板和每种越界写法各一份，文件名写明期望的错误码）。组件清单和面板解析放进独立的库目标 `AskSurface`（应用是可执行目标，别的目标无法引用它的代码），应用和新增的小型可执行目标 `AskSurfaceCheck` 共用；`AskSurfaceCheck` 逐个校验用例并比对错误码，`scripts/test.sh` 用 `swift run AskSurfaceCheck Tests/fixtures/ask` 调用它。不用 `swift test`：只有 Command Line Tools 时找不到 `Testing` 模块（2026-12-03 实测，现有测试目标同样如此）。
+- 结构校验的用例放在 `Tests/fixtures/ask/` 下（`ok-*.json` 必须通过，`bad-<错误码>-*.json` 必须得到这个错误码）。组件清单和面板解析放进独立的库目标 `AskSurface`（应用是可执行目标，别的目标无法引用它的代码），应用和新增的小型可执行目标 `AskSurfaceCheck` 共用；`AskSurfaceCheck` 逐个校验用例并比对错误码，`scripts/test.sh` 用 `swift run AskSurfaceCheck Tests/fixtures/ask` 调用它。不用 `swift test`：只有 Command Line Tools 时找不到 `Testing` 模块（2026-12-03 实测，现有测试目标同样如此）。
 
 ### 不做
 

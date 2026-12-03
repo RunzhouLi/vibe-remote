@@ -64,11 +64,13 @@ test "$(plutil -extract CFBundleIdentifier raw -o - "$PLIST")" = \
 test "$(plutil -extract LSUIElement raw -o - "$PLIST")" = "false"
 test "$(plutil -extract CFBundleIconFile raw -o - "$PLIST")" = \
   "VibeRemote.icns"
-test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "11.0"
+test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "14.0"
 
 # Updates: the fork's own feed and key, a daily check, and nothing installed or
 # reported without the user.
 test -f "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+test -f "$APP/Contents/Resources/A2UI-LICENSE.txt"
+test -f "$APP/Contents/Resources/swift-json-schema-LICENSE.txt"
 test "$(plutil -extract SUFeedURL raw -o - "$PLIST")" = \
   "https://github.com/RunzhouLi/vibe-remote/releases/latest/download/appcast.xml"
 test "$(plutil -extract SUPublicEDKey raw -o - "$PLIST")" = "WwfJgpcMNKPPpQxPIhV5YIh0DBJbQ/AQaTTUC3ulphs="
@@ -158,15 +160,15 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   done
   for arch in arm64 x86_64; do
     BUILD_INFO="$(xcrun vtool -show-build -arch "$arch" "$BINARY")"
-    if ! rg -q '^    minos 11\.0$' <<<"$BUILD_INFO"; then
-      print -u2 "unexpected minimum macOS version for $arch (expected 11.0)"
+    if ! rg -q '^    minos 14\.0$' <<<"$BUILD_INFO"; then
+      print -u2 "unexpected minimum macOS version for $arch (expected 14.0)"
       print -u2 -- "$BUILD_INFO"
       exit 1
     fi
   done
 fi
 
-EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/Sparkle-LICENSE.txt\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/Resources/recipes/builtin.json\nContents/_CodeSignature/CodeResources'
+EXPECTED_FILES=$'Contents/Info.plist\nContents/MacOS/XiaomiRemoteBridgeMac\nContents/Resources/A2UI-LICENSE.txt\nContents/Resources/ARN9-remote-photo.png\nContents/Resources/COPYRIGHT\nContents/Resources/LICENSE\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/Sparkle-LICENSE.txt\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/VibeRemote.icns\nContents/Resources/device-profiles/dji-mic-2.json\nContents/Resources/device-profiles/xiaomi-arn9.json\nContents/Resources/device-profiles/xiaomi-rc003.json\nContents/Resources/recipes/builtin.json\nContents/Resources/swift-json-schema-LICENSE.txt\nContents/_CodeSignature/CodeResources'
 ACTUAL_FILES="$(find "$APP/Contents" -path "$APP/Contents/Frameworks" -prune -o -type f -print | sed "s#^$APP/##" | LC_ALL=C sort)"
 NOTARIZED_EXPECTED_FILES=$'Contents/CodeResources\n'"$EXPECTED_FILES"
 if [[ "$ACTUAL_FILES" = "$NOTARIZED_EXPECTED_FILES" ]]; then

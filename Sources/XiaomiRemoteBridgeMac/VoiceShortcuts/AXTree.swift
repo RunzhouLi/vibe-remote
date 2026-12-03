@@ -54,6 +54,13 @@ enum AXTree {
         return (lines, frames)
     }
 
+    /// How many elements `match` finds in the front window now, and where they are.
+    static func locate(app bundleID: String, match: ElementMatch) -> (hits: Int, frames: [CGRect]) {
+        guard let live = read(app: bundleID) else { return (0, []) }
+        let hits = live.nodes.indices.filter { match.matches(live.nodes[$0]) }
+        return (hits.count, hits.compactMap { frame(of: live.elements[$0]) })
+    }
+
     /// Runs a recipe. Call off the main thread: steps wait for the app to redraw.
     static func run(_ recipe: Recipe, shipped: Bool) -> RecipeRun {
         let run = RecipeRunner(driver: LiveDriver(app: recipe.app), recipe: recipe, shipped: shipped).execute()

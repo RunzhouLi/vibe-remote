@@ -25,6 +25,10 @@ final class ShortcutSession {
     /// The last answer's tool call, which the next turn must answer with a result.
     private var openCall: String?
     private var refreshedSnapshot: [AXNode]?
+    /// `ask_user` panels rejected in a row; at `askFailureLimit` the session stops
+    /// offering the tool, so a model that cannot write panels stops wasting turns.
+    private var askFailures = 0
+    static let askFailureLimit = 2
 
     init(app: String, appName: String, request: String, snapshot: [AXNode], now: Date, voiceKey: Bool = false) {
         self.app = app
@@ -57,6 +61,15 @@ final class ShortcutSession {
         ] + turns
     }
 
+    var offersAsk: Bool { askFailures < Self.askFailureLimit }
+
+    /// The prompt stays the same when `ask_user` goes, for the prompt cache; only the tool list shrinks.
+    var tools: [[String: Any]] { offersAsk ? [Self.tool, Self.askTool] : [Self.tool] }
+
+    func recordAsk(valid: Bool) {
+        askFailures = valid ? 0 : askFailures + 1
+    }
+
     func recordAnswer(_ call: ToolCall, recipe: Recipe?) {
         turns.append(ChatMessage(role: "assistant", toolCalls: [call]))
         openCall = call.id
@@ -87,6 +100,35 @@ final class ShortcutSession {
         refreshedSnapshot = nodes
         touch(at: now)
     }
+
+    /// Each option must name one element of the snapshot, and no two the same one,
+    /// the way a recipe's targets must: naming the hits lets the model fix the match.
+    static func askProblems(options: [(label: String, match: ElementMatch)], against snapshot: [AXNode]) -> [String] {
+        let hits = options.map { option in snapshot.filter(option.match.matches) }
+        let counts = hits.enumerated().compactMap { index, nodes -> String? in
+            if nodes.isEmpty { return "NOT_FOUND 候选 \(index + 1)：在界面里找不到元素" }
+            guard nodes.count > 1 else { return nil }
+            let named = nodes.prefix(5).map { "\($0.label) @\($0.path)" }.joined(separator: "、")
+            return "AMBIGUOUS 候选 \(index + 1)：命中 \(nodes.count) 个元素（\(named)），需要更具体"
+        }
+        let shared = hits.indices.flatMap { first in
+            hits.indices.filter { $0 > first && hits[first].count == 1 && hits[first] == hits[$0] }.map { second in
+                "AMBIGUOUS 候选 \(first + 1) 和 \(second + 1) 命中同一个元素（\(hits[first][0].label) @\(hits[first][0].path)）"
+            }
+        }
+        return counts + shared
+    }
+
+    /// The `ask_user` result when the user picks an option; `hits` is what the
+    /// match finds on screen now, which may differ from the snapshot.
+    static func pickResult(label: String, match: ElementMatch, hits: Int) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json = (try? encoder.encode(match)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "用户选了：\(label)\nmatch：\(json)\n当前界面命中 \(hits) 个"
+    }
+
+    static let noneResult = "用户表示都不是，请等待用户补充说明"
 
     static func describe(_ nodes: [AXNode]) -> String {
         let rows = nodes.map { node in
@@ -129,7 +171,42 @@ final class ShortcutSession {
     6. 优先用简单的步骤，能不用分支和循环就不用。包括分支和循环里的在内最多 \(Recipe.maxSteps) 步，最坏情况最多 \(Recipe.maxActions) 个动作。name 用简短的中文描述这个操作。
     7. 收到预检或试运行结果后，按结果修改配方，再调用一次 save_recipe。
     8. 需求里有做不到的部分时，先保存能做的部分，并在 notes 里用一两句话说清哪部分没做、为什么；不要只做一半而不说明。
+    9. 能确定要操作哪个元素时，直接调用 save_recipe。拿不准用户指的是界面上哪个元素时，调用 ask_user 让用户选，不要猜。问题只写一句话，不写说明文字。
+    ask_user 的参数 messages 是 A2UI 1.0 消息数组，依次是一条 createSurface 和一条 updateComponents，不能有其他消息：
+    {"messages": [
+      {"version": "1.0", "createSurface": {"surfaceId": "ask", "catalogId": "https://vibe-remote.local/catalogs/ask/v1"}},
+      {"version": "1.0", "updateComponents": {"surfaceId": "ask", "components": [
+        {"id": "root", "component": "Column", "children": ["question", "choice"]},
+        {"id": "question", "component": "Text", "text": "要打开的是哪一个？"},
+        {"id": "choice", "component": "ElementChoice",
+         "options": [{"label": "模型菜单", "match": {"role": "AXPopUpButton", "titleContains": ["模型：", "Model:"]}}, {"label": "用量面板", "match": {"role": "AXButton", "titleContains": ["用量", "Usage"]}}],
+         "value": {"@path": "/picked"},
+         "action": {"event": {"name": "pickElement", "context": {"picked": {"@path": "/picked"}}}}}
+      ]}}
+    ]}
+    只有三种组件：
+    - Column：根组件，id 必须是 root；children 列出一个 Text 和一个 ElementChoice 的 id。
+    - Text：text 是一句问题，最多 80 字。
+    - ElementChoice：options 是 2 到 6 个候选，每个只有 label（简短的中文说明，最多 80 字）和 match。match 只能写 role、identifier、titleContains，写法和配方相同；每个候选只能命中界面里一个元素，两个候选不能是同一个元素。value 和 action 照上面原样写。
+    一个面板最多 8 个组件。「都不是」由应用加在候选最后，不要自己写。用户选中的候选会作为 ask_user 的结果回传，其中的 match 可以直接用在配方里。
     """
+
+    static let askToolName = "ask_user"
+
+    static let askTool: [String: Any] = [
+        "type": "function",
+        "function": [
+            "name": askToolName,
+            "description": "显示一个 A2UI 1.0 面板，让用户用遥控器在界面元素里选一个",
+            "parameters": [
+                "type": "object",
+                "required": ["messages"],
+                "properties": [
+                    "messages": ["type": "array", "items": ["type": "object"]],
+                ],
+            ],
+        ],
+    ]
 
     static let tool: [String: Any] = {
         let match: [String: Any] = [

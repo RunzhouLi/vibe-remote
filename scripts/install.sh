@@ -39,7 +39,7 @@ fail() { print -P -u2 "%F{red}error:%f $1"; exit 1 }
 
 main() {
   [[ "$(uname -s)" == "Darwin" ]] || fail "Vibe Remote only runs on macOS."
-  [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 11 ]] || fail "macOS 11 or later is required."
+  [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ]] || fail "macOS 14 or later is required."
 
   if [[ "${VIBE_REMOTE_SKIP_BLACKHOLE:-0}" != 1 && ! -d "$BLACKHOLE_DRIVER" ]]; then
     install_blackhole

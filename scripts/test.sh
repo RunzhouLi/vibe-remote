@@ -31,6 +31,9 @@ xcrun swiftc \
   -o "$OUTPUT"
 OVB_DEVICE_PROFILES_DIR="$ROOT/device-profiles" OVB_RECIPES_DIR="$ROOT/Resources/recipes" "$OUTPUT"
 
+# The ask_user panel parser links A2UI, which bare swiftc cannot, so it has its own runner.
+xcrun swift run --package-path "$ROOT" AskSurfaceCheck "$ROOT/Tests/fixtures/ask"
+
 python3 "$ROOT/scripts/validate-device-profiles.py"
 
 SPARKLE_FRAMEWORK="$ROOT/Vendor/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
