@@ -54,7 +54,7 @@ Vibe Remote embeds the official universal Sparkle framework so releases can chec
 - Project: A2UI
 - Source: <https://github.com/a2ui-project/a2ui>
 - Bundled version: `0.13.0+swift` (`f30d0c1bf36cdb69e6ed3ed412c17737b7b8575f`), pinned exactly in `Package.swift`
-- License: Apache License 2.0 (`Apache-2.0`), Copyright 2024 Google LLC
+- License: Apache License 2.0 (`Apache-2.0`), Copyright 2024 Google LLC; the complete text is bundled as `Resources/A2UI-LICENSE.txt`
 
 Vibe Remote links only A2UI's Swift core (`A2UISwiftCore`) and its core `BasicCatalog`, unmodified, to parse and validate the small A2UI 1.0 panel a shortcut-writing model sends with `ask_user`. The panel is drawn by the app's own SwiftUI views; A2UI's SwiftUI renderer is not used. Apache-2.0 is compatible with this project's GPL-3.0-only license.
 
@@ -70,7 +70,7 @@ Vibe Remote links only A2UI's Swift core (`A2UISwiftCore`) and its core `BasicCa
 - Project: swift-json-schema
 - Source: <https://github.com/ajevans99/swift-json-schema>
 - Bundled version: `0.13.2` (`c0a9375ea9cd3fd47d875c98ed7f027ea61c03cb`), resolved in `Package.resolved`
-- License: MIT License (`MIT`), Copyright (c) 2024 Austin Evans
+- License: MIT License (`MIT`), Copyright (c) 2024 Austin Evans; the complete text is bundled as `Resources/swift-json-schema-LICENSE.txt`
 
 Used by A2UI for JSON Schema validation, and by Vibe Remote to declare the panel's one custom component.
 

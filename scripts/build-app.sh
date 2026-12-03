@@ -97,6 +97,10 @@ ditto --norsrc --noextattr --noqtn --noacl \
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/Resources/Sparkle-LICENSE.txt" "$APP_DIR/Contents/Resources/Sparkle-LICENSE.txt"
 ditto --norsrc --noextattr --noqtn --noacl \
+  "$ROOT/Resources/A2UI-LICENSE.txt" "$APP_DIR/Contents/Resources/A2UI-LICENSE.txt"
+ditto --norsrc --noextattr --noqtn --noacl \
+  "$ROOT/Resources/swift-json-schema-LICENSE.txt" "$APP_DIR/Contents/Resources/swift-json-schema-LICENSE.txt"
+ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/COPYRIGHT" "$APP_DIR/Contents/Resources/COPYRIGHT"
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/Resources/RC003-remote-photo.png" \
