@@ -45,6 +45,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     private var frontmostAppObserver: NSObjectProtocol?
     /// Follows focus in the frontmost app while its voice key is a `FocusTalk` recipe.
     private lazy var focusWatcher = FocusWatcher { [weak self] in self?.reconcileVoiceBinding() }
+    private var lastFocusNote = ""
     /// A remote gesture asked to switch the microphone; the app delegate answers
     /// it like the ⌃⌥M hotkey, with sound and HUD.
     var onToggleMicrophone: (() -> Void)?
@@ -852,7 +853,15 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     private var desiredVoiceBinding: ButtonBinding {
         let binding = configuredVoiceBinding
         guard let talk = binding.recipe.flatMap({ FocusTalk($0.steps) }), let app = frontmostBundleID else { return binding }
-        return talk.holdsFn(focusChain: AXTree.focusChain(app: app)) ? .hardwareFn : binding
+        let chain = AXTree.focusChain(app: app)
+        let holdsFn = talk.holdsFn(focusChain: chain)
+        // Logged when it changes, so a test shows what focus was read as.
+        let note = "fn=\(holdsFn) focus=\(chain.first.map { $0.forModel.label } ?? "none") depth=\(chain.count)"
+        if note != lastFocusNote {
+            lastFocusNote = note
+            AppLogger.shared.write("VOICE FOCUS \(note)")
+        }
+        return holdsFn ? .hardwareFn : binding
     }
 
     private func syncFocusWatcher() {

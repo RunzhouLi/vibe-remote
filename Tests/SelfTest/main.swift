@@ -2464,6 +2464,18 @@ do {
             voiceChat.messages[1].content?.contains("pressToTalk") == true && chat.messages[1].content?.contains("pressToTalk") == false,
         "recipes: a trial run skips the Fn side, the pre-check explains it, and only voice-key sessions are told about it"
     )
+
+    // "提示词" is in both inputs' names ("提示词", "支线对话提示词"), so a focus test on it holds in either chat.
+    let prompts = [AXNode(role: "AXTextArea", description: "提示词", path: "0.1"), AXNode(role: "AXTextArea", description: "支线对话提示词", path: "0.2", focused: true)]
+    func focusTest(_ name: String) -> String {
+        #"[{"type":"ifExists","match":{"role":"AXTextArea","descriptionContains":[""# + name + #""],"focused":true},"then":[{"type":"keys","chord":"cmd+d"}],"else":[{"type":"pressToTalk"}]}]"#
+    }
+    check(
+        Recipe.problems(in: steps(focusTest("提示词")), against: prompts).contains { $0.contains("命中 2 个元素") && $0.contains("焦点在其中任何一个里都会成立") } &&
+            Recipe.problems(in: steps(focusTest("支线")), against: prompts).isEmpty &&
+            Recipe.problems(in: steps(focusTest("不存在")), against: prompts).contains { $0.contains("找不到元素") },
+        "recipes: a focus test must name one element on screen, focused now or not"
+    )
 }
 
 print("RESULT passed=\(passed) failed=\(failed)")
