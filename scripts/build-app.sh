@@ -43,15 +43,22 @@ fi
 # SwiftPM writes the build directory into the binary as the fallback path of the
 # resource-bundle accessors it generates for A2UI and swift-json-schema. Building
 # under the per-user temporary directory keeps the home folder, and the user name
-# in it, out of the shipped app. The app never loads those bundles.
-SCRATCH_PATH="${TMPDIR:-/private/tmp/}"
-SWIFT_BUILD=(xcrun swift build -c "$CONFIGURATION" --scratch-path "${SCRATCH_PATH%/}/vibe-remote-build")
+# in it, out of the shipped app. The app never loads those bundles. Each triple
+# gets its own directory: after switching triples in one, the next build fails
+# with "command ... not registered" since A2UI added a build plugin.
+SCRATCH_ROOT="${TMPDIR:-/private/tmp/}"
+SCRATCH_ROOT="${SCRATCH_ROOT%/}/vibe-remote-build"
+swift_build() {
+  local scratch="$1"
+  shift
+  xcrun swift build -c "$CONFIGURATION" --scratch-path "$SCRATCH_ROOT/$scratch" "$@"
+}
 
 if [[ "$UNIVERSAL" -eq 1 ]]; then
-  "${SWIFT_BUILD[@]}" --triple arm64-apple-macosx14.0
-  ARM64_BIN_DIR="$("${SWIFT_BUILD[@]}" --triple arm64-apple-macosx14.0 --show-bin-path)"
-  "${SWIFT_BUILD[@]}" --triple x86_64-apple-macosx14.0
-  X86_64_BIN_DIR="$("${SWIFT_BUILD[@]}" --triple x86_64-apple-macosx14.0 --show-bin-path)"
+  swift_build arm64 --triple arm64-apple-macosx14.0
+  ARM64_BIN_DIR="$(swift_build arm64 --triple arm64-apple-macosx14.0 --show-bin-path)"
+  swift_build x86_64 --triple x86_64-apple-macosx14.0
+  X86_64_BIN_DIR="$(swift_build x86_64 --triple x86_64-apple-macosx14.0 --show-bin-path)"
 
   UNIVERSAL_BIN="$ROOT/.build/universal-$CONFIGURATION/$APP_NAME"
   mkdir -p "${UNIVERSAL_BIN:h}"
@@ -62,8 +69,8 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   # The vendored xcframework slice is already universal.
   FRAMEWORK_SOURCE="$ARM64_BIN_DIR/Sparkle.framework"
 else
-  "${SWIFT_BUILD[@]}"
-  BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
+  swift_build host
+  BIN_DIR="$(swift_build host --show-bin-path)"
   BIN_PATH="$BIN_DIR/$APP_NAME"
   FRAMEWORK_SOURCE="$BIN_DIR/Sparkle.framework"
 fi
