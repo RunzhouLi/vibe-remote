@@ -1005,6 +1005,20 @@ check(
         defaultLayers.binding(for: .hold(.tv), app: claudeApp) == .preset(.toggleMicrophone),
     "an app override wins only for its own app and trigger; everything else follows global"
 )
+let rebound = ButtonBindingLayers.defaults.layer(for: nil).merging([
+    .tap(.up): .preset(.volumeUp),
+    .hold(.ok): .builtinRecipe("claude.sideChat"),
+    .doubleTap(.down): .preset(.showDesktop),
+]) { _, new in new }
+let panelLayer = AskPanelKeys.layer(over: rebound)
+check(
+    panelLayer[.tap(.up)] == .preset(.arrowUp) && panelLayer[.tap(.down)] == .preset(.arrowDown) &&
+        panelLayer[.tap(.ok)] == .preset(.returnKey) && panelLayer[.tap(.back)] == .preset(.escape) &&
+        panelLayer[.hold(.ok)] == nil && panelLayer[.doubleTap(.down)] == nil &&
+        panelLayer[.tap(.microphone)] == rebound[.tap(.microphone)] && panelLayer[.tap(.left)] == rebound[.tap(.left)] &&
+        panelLayer[.hold(.tv)] == rebound[.hold(.tv)],
+    "the ask panel fixes up, down, OK and back to arrows, Return and Escape with no hold or double tap, and leaves every other key to its layer"
+)
 check(
     ButtonBindingLayers(global: [:], appOverrides: [:]).binding(for: .tap(.back), app: nil) == nil &&
         defaultLayers.binding(for: .hold(.ok), app: nil) == nil,

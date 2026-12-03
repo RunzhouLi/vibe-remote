@@ -312,6 +312,24 @@ enum KeyTrigger: Hashable {
     }
 }
 
+/// While the shortcut window's ask panel has focus, up, down, OK and back drive
+/// it whatever the layers say: Vibe Remote in front uses the global layer, where
+/// back is ⌫ and the user may have rebound the rest.
+enum AskPanelKeys {
+    /// Main thread only; HID callbacks are scheduled on the main run loop.
+    static var focused = false
+
+    static let fixed: [RemoteButton: ButtonAction] = [.up: .arrowUp, .down: .arrowDown, .ok: .returnKey, .back: .escape]
+
+    /// `layer` with those four taps fixed. Their holds and double taps go, so a
+    /// tap fires at once instead of waiting to see if it becomes one.
+    static func layer(over layer: [KeyTrigger: ButtonBinding]) -> [KeyTrigger: ButtonBinding] {
+        layer
+            .filter { fixed[$0.key.button] == nil }
+            .merging(fixed.map { (KeyTrigger.tap($0.key), ButtonBinding.preset($0.value)) }) { _, panel in panel }
+    }
+}
+
 /// Global bindings plus sparse per-app overrides keyed by bundle identifier.
 /// An app layer may exist with no overrides yet, right after it is added.
 struct ButtonBindingLayers: Equatable {

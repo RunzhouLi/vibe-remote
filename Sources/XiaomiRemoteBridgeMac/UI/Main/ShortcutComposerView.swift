@@ -340,6 +340,7 @@ struct ShortcutComposerView: View {
     let onSave: (Recipe) -> Void
     let onClose: () -> Void
     @State private var showsEndpoint = false
+    @FocusState private var inputFocused: Bool
     private let ticker = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -391,25 +392,37 @@ struct ShortcutComposerView: View {
     }
 
     private var transcript: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if composer.entries.isEmpty {
-                    Text("说出你想让这个手势做什么，比如「打开新建会话的目录菜单」。生成后会先在 \(composer.appName) 里框出要点的元素，你可以试一次，不满意就接着说哪里不对。")
-                        .font(.system(size: 14))
-                        .foregroundColor(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if composer.entries.isEmpty {
+                        Text("说出你想让这个手势做什么，比如「打开新建会话的目录菜单」。生成后会先在 \(composer.appName) 里框出要点的元素，你可以试一次，不满意就接着说哪里不对。")
+                            .font(.system(size: 14))
+                            .foregroundColor(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(Array(composer.entries.enumerated()), id: \.offset) { _, entry in
+                        row(entry)
+                    }
+                    if let options = composer.ask {
+                        AskPanelView(options: options, composer: composer) {
+                            composer.declineAsk()
+                            inputFocused = true
+                        }
+                        .id("ask")
+                    }
+                    if !composer.busy.isEmpty {
+                        Text(composer.busy)
+                            .font(.system(size: 13))
+                            .foregroundColor(Palette.muted)
+                    }
                 }
-                ForEach(Array(composer.entries.enumerated()), id: \.offset) { _, entry in
-                    row(entry)
-                }
-                if !composer.busy.isEmpty {
-                    Text(composer.busy)
-                        .font(.system(size: 13))
-                        .foregroundColor(Palette.muted)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .onChange(of: composer.ask != nil) { _, shown in
+                if shown { withAnimation { proxy.scrollTo("ask", anchor: .bottom) } }
+            }
         }
         .card()
     }
@@ -506,6 +519,10 @@ struct ShortcutComposerView: View {
             )
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 15))
+            .focused($inputFocused)
+            .onChange(of: composer.draft) { _, text in
+                if !text.isEmpty { composer.dismissAsk() }
+            }
             Button(composer.hasSession ? "发送反馈" : "生成") { Task { await composer.send() } }
                 .disabled(!composer.busy.isEmpty || composer.draft.trimmingCharacters(in: .whitespaces).isEmpty)
         }
@@ -566,6 +583,93 @@ struct ShortcutComposerView: View {
         case .failed: return Palette.broken
         case .pending, .skipped: return Palette.muted
         }
+    }
+}
+
+/// The model's `ask_user` options plus "none of these". Up and down move and
+/// outline the option's element on screen, Return picks, Escape is "none of
+/// these"; the remote's keys arrive as these presses (see `AskPanelKeys`).
+private struct AskPanelView: View {
+    let options: [(label: String, match: ElementMatch)]
+    let composer: ShortcutComposer
+    let onNone: () -> Void
+    @State private var current = 0
+    /// What each visited option finds on screen now, which may differ from the snapshot.
+    @State private var hits: [Int: Int] = [:]
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(0...options.count, id: \.self) { index in
+                HStack(spacing: 10) {
+                    Image(systemName: index == current ? "largecircle.fill.circle" : "circle")
+                        .foregroundColor(index == current ? Palette.accent : Palette.muted)
+                    Text(index < options.count ? options[index].label : "都不是")
+                        .font(.system(size: 14))
+                        .foregroundColor(Palette.ink)
+                    if let found = hits[index], found != 1 {
+                        Text(found == 0 ? "界面里找不到" : "命中多个")
+                            .font(.system(size: 12))
+                            .foregroundColor(Palette.attention)
+                    }
+                    Spacer()
+                    if index < options.count {
+                        Text(options[index].match.summary)
+                            .font(.system(size: 12))
+                            .foregroundColor(Palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(index == current && focused ? Palette.accent.opacity(0.18) : Color.clear)
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    current = index
+                    choose()
+                }
+            }
+        }
+        // Plain .focusable() only takes focus when the system's keyboard navigation
+        // setting is on; .edit takes it the way a text field always does.
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        .focused($focused)
+        .onChange(of: focused) { _, now in AskPanelKeys.focused = now }
+        // Focus set in onAppear is lost: the window is not key yet. Ask again once it is.
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true }
+            move(0)
+        }
+        .onDisappear { AskPanelKeys.focused = false }
+        .onMoveCommand { direction in
+            switch direction {
+            case .up: move(-1)
+            case .down: move(1)
+            default: break
+            }
+        }
+        .onKeyPress(.return) {
+            choose()
+            return .handled
+        }
+        .onExitCommand(perform: onNone)
+    }
+
+    private func move(_ step: Int) {
+        current = (current + step + options.count + 1) % (options.count + 1)
+        guard current < options.count else { return }
+        let index = current
+        Task { hits[index] = await composer.highlight(options[index].match) }
+    }
+
+    private func choose() {
+        guard current < options.count else { return onNone() }
+        let index = current
+        Task { await composer.pick(index) }
     }
 }
 
