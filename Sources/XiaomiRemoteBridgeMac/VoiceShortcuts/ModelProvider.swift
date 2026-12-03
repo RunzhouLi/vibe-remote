@@ -59,6 +59,7 @@ enum ModelError: LocalizedError, Equatable {
     case unauthorized
     case http(Int, String)
     case noToolCall(String)
+    case claude(String)
 
     var errorDescription: String? {
         switch self {
@@ -66,6 +67,7 @@ enum ModelError: LocalizedError, Equatable {
         case .unauthorized: return "模型服务要求密钥（401），在模型设置里填写后再试"
         case let .http(code, body): return "模型服务返回 \(code)：\(body.prefix(200))"
         case let .noToolCall(body): return "模型没有返回内容：\(body.prefix(200))"
+        case let .claude(text): return "Claude Code 出错：\(text.prefix(300))"
         }
     }
 }
@@ -78,6 +80,66 @@ enum ModelProvider {
               let gateway = try? JSONDecoder().decode(Gateway.self, from: data)
         else { return nil }
         return ModelEndpoint(base: "http://\(gateway.addr)", apiKey: nil, isMagpie: true)
+    }
+
+    /// Every user has Claude Code signed in; a GUI app does not get the shell's
+    /// PATH, so it is looked for where its installers put it.
+    static func claudeCode(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+        ([".local/bin/claude", ".claude/local/claude", ".npm-global/bin/claude", ".bun/bin/claude"].map { home.appendingPathComponent($0) } +
+            ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"].map { URL(fileURLWithPath: $0) })
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static let claudeModelPrefix = "claude-code:"
+
+    /// Aliases the CLI resolves to the latest model of each family.
+    static let claudeModels = [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")].map {
+        ModelInfo(id: claudeModelPrefix + $0.0, displayName: "Claude \($0.1) · Claude Code")
+    }
+
+    /// The structured-output key for answering in words instead of a tool.
+    static let claudeReplyKey = "reply"
+
+    /// One `claude -p` turn. The CLI offers no custom tools, so its structured
+    /// output is an object with exactly one key: a tool name holding that tool's
+    /// arguments, or `reply` holding text. Later turns `--resume` the
+    /// conversation, so earlier turns stay separate messages and the snapshot
+    /// prefix keeps hitting the prompt cache; resending them inside one prompt
+    /// measured no cache hits.
+    static func completeWithClaude(
+        _ executable: URL,
+        conversation: ClaudeConversation,
+        model: String,
+        system: String,
+        prompt: String,
+        tools: [[String: Any]]
+    ) async throws -> ModelReply {
+        let functions = tools.compactMap { $0["function"] as? [String: Any] }
+        let properties = functions.reduce(into: [claudeReplyKey: ["type": "string"]] as [String: Any]) { properties, function in
+            (function["name"] as? String).map { properties[$0] = function["parameters"] ?? [:] }
+        }
+        let schema = try JSONSerialization.data(withJSONObject: ["type": "object", "minProperties": 1, "maxProperties": 1, "properties": properties])
+        let arguments = [
+            "-p", "--safe-mode", "--tools", "",
+            "--model", String(model.dropFirst(claudeModelPrefix.count)),
+            "--system-prompt", system,
+            "--output-format", "json",
+            "--json-schema", String(decoding: schema, as: UTF8.self),
+        ] + (conversation.transcript() == nil ? ["--session-id"] : ["--resume"]) + [conversation.id]
+        let output = try await runClaude(executable, arguments: arguments, input: prompt)
+        let result = (try? JSONSerialization.jsonObject(with: output.stdout)) as? [String: Any]
+        guard let result, result["is_error"] as? Bool != true else {
+            throw ModelError.claude(result?["result"] as? String ?? (output.stderr.isEmpty ? String(decoding: output.stdout, as: UTF8.self) : output.stderr))
+        }
+        guard let answer = (result["structured_output"] as? [String: Any])?.first else {
+            throw ModelError.noToolCall(result["result"] as? String ?? "")
+        }
+        if answer.key == claudeReplyKey, let text = answer.value as? String { return .text(text) }
+        guard JSONSerialization.isValidJSONObject(answer.value) else { throw ModelError.noToolCall(result["result"] as? String ?? "") }
+        return .call(ToolCall(
+            id: "claude-\(UUID().uuidString)",
+            function: .init(name: answer.key, arguments: String(decoding: try JSONSerialization.data(withJSONObject: answer.value), as: UTF8.self))
+        ))
     }
 
     static func models(_ endpoint: ModelEndpoint) async throws -> [ModelInfo] {
@@ -133,6 +195,44 @@ enum ModelProvider {
         return decoder
     }()
 
+    /// Runs off the main thread; the prompt goes through stdin so a large
+    /// snapshot never meets the argument length limit.
+    private static func runClaude(_ executable: URL, arguments: [String], input: String) async throws -> (stdout: Data, stderr: String) {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                let stdin = Pipe()
+                let stdout = Pipe()
+                let stderr = Pipe()
+                process.executableURL = executable
+                process.arguments = arguments
+                process.currentDirectoryURL = ClaudeConversation.directory
+                // An npm install is a node script; node sits next to it.
+                var environment = ProcessInfo.processInfo.environment
+                environment["PATH"] = executable.deletingLastPathComponent().path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
+                process.environment = environment
+                process.standardInput = stdin
+                process.standardOutput = stdout
+                process.standardError = stderr
+                do {
+                    try process.run()
+                } catch {
+                    return continuation.resume(throwing: ModelError.claude(error.localizedDescription))
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 180) { if process.isRunning { process.terminate() } }
+                stdin.fileHandleForWriting.write(Data(input.utf8))
+                try? stdin.fileHandleForWriting.close()
+                let out = stdout.fileHandleForReading.readDataToEndOfFile()
+                let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                guard process.terminationReason == .exit else {
+                    return continuation.resume(throwing: ModelError.claude("3 分钟内没有返回"))
+                }
+                continuation.resume(returning: (out, err.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
+        }
+    }
+
     private static func request(_ endpoint: ModelEndpoint, path: String, timeout: TimeInterval) -> URLRequest {
         var request = URLRequest(url: endpoint.baseURL.appendingPathComponent(path), timeoutInterval: timeout)
         endpoint.apiKey.map { request.setValue("Bearer \($0)", forHTTPHeaderField: "Authorization") }
@@ -152,5 +252,35 @@ enum ModelProvider {
         case 401, 403: throw ModelError.unauthorized
         default: throw ModelError.http(code, String(decoding: data, as: UTF8.self))
         }
+    }
+}
+
+/// The Claude Code conversation behind one debugging session. The CLI keeps it
+/// under ~/.claude/projects; it is deleted with the session so the UI snapshot
+/// does not outlive it there either.
+final class ClaudeConversation {
+    /// A folder of its own, so these turns stay out of the user's projects.
+    static let directory: URL = {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("VibeRemoteShortcuts")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    let id = UUID().uuidString.lowercased()
+    private let projects: URL
+
+    init(projects: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")) {
+        self.projects = projects
+    }
+
+    deinit {
+        transcript().map { try? FileManager.default.removeItem(at: $0) }
+    }
+
+    /// Present once a turn reached the CLI, even one that then failed, which is
+    /// why it decides between starting and resuming.
+    func transcript() -> URL? {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
+        return folders.map { $0.appendingPathComponent(id + ".jsonl") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 }

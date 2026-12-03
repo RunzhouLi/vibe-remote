@@ -2419,6 +2419,36 @@ do {
     )
     try? FileManager.default.removeItem(at: magpieDir)
 
+    let claudeHome = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID().uuidString)")
+    let claudeBin = claudeHome.appendingPathComponent(".local/bin/claude")
+    let claudeProject = claudeHome.appendingPathComponent(".claude/projects/-tmp-VibeRemoteShortcuts")
+    try? FileManager.default.createDirectory(at: claudeBin.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: claudeProject, withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: claudeBin.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+    let projects = claudeHome.appendingPathComponent(".claude/projects")
+    // The conversation lives only inside the closure, so its deinit runs before the check.
+    let lifecycle = { () -> (fresh: Bool, found: Bool, transcript: URL) in
+        let conversation = ClaudeConversation(projects: projects)
+        let fresh = conversation.transcript() == nil
+        let transcript = claudeProject.appendingPathComponent(conversation.id + ".jsonl")
+        FileManager.default.createFile(atPath: transcript.path, contents: Data())
+        return (fresh, conversation.transcript()?.lastPathComponent == transcript.lastPathComponent, transcript)
+    }()
+    let claudeSession = ShortcutSession(app: "com.example", appName: "Example", request: "打开目录菜单", snapshot: newSessionPage, now: t0, claude: ClaudeConversation(projects: projects))
+    let firstPrompt = claudeSession.claudePrompt
+    claudeSession.recordAnswer(ToolCall(id: "c1", function: .init(name: "save_recipe", arguments: "{}")), recipe: nil)
+    claudeSession.recordFeedback(results: "第 1 步找不到", said: "点模型菜单", at: t0)
+    check(
+        ModelProvider.claudeCode(home: claudeHome) == claudeBin &&
+            firstPrompt.hasPrefix("目标应用：Example") &&
+            claudeSession.claudePrompt == "上一次调用的结果：\n第 1 步找不到\n\n点模型菜单" &&
+            ModelProvider.claudeModels.allSatisfy { $0.id.hasPrefix(ModelProvider.claudeModelPrefix) } &&
+            ShortcutSession.claudeSystemPrompt.hasPrefix(ShortcutSession.systemPrompt) && ShortcutSession.claudeSystemPrompt.contains(ModelProvider.claudeReplyKey) &&
+            lifecycle.fresh && lifecycle.found && !FileManager.default.fileExists(atPath: lifecycle.transcript.path),
+        "recipes: Claude Code is found in its install folders, is sent only the turns after its last answer, and its transcript goes with the session"
+    )
+    try? FileManager.default.removeItem(at: claudeHome)
+
     let saved = ButtonBinding.recipe(folderRecipe)
     check(
         (try? JSONDecoder().decode(ButtonBinding.self, from: JSONEncoder().encode(saved))) == saved &&

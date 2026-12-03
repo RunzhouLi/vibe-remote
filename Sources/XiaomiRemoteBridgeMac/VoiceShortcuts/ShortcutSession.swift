@@ -29,8 +29,11 @@ final class ShortcutSession {
     /// offering the tool, so a model that cannot write panels stops wasting turns.
     private var askFailures = 0
     static let askFailureLimit = 2
+    /// Used only when the model comes from Claude Code.
+    let claude: ClaudeConversation
 
-    init(app: String, appName: String, request: String, snapshot: [AXNode], now: Date, voiceKey: Bool = false) {
+    init(app: String, appName: String, request: String, snapshot: [AXNode], now: Date, voiceKey: Bool = false, claude: ClaudeConversation = ClaudeConversation()) {
+        self.claude = claude
         self.app = app
         self.appName = appName
         self.request = request
@@ -65,6 +68,16 @@ final class ShortcutSession {
 
     /// The prompt stays the same when `ask_user` goes, for the prompt cache; only the tool list shrinks.
     var tools: [[String: Any]] { offersAsk ? [Self.tool, Self.askTool] : [Self.tool] }
+
+    /// Claude Code keeps the turns it has seen, so it gets what came after its
+    /// last answer, with tool results written out as text.
+    var claudePrompt: String {
+        let rest = Array(messages.dropFirst())
+        let unseen = rest.lastIndex { $0.role == "assistant" }.map { rest[($0 + 1)...] } ?? rest[...]
+        return unseen.compactMap { message in
+            message.role == "tool" ? message.content.map { "上一次调用的结果：\n" + $0 } : message.content
+        }.joined(separator: "\n\n")
+    }
 
     func recordAsk(valid: Bool) {
         askFailures = valid ? 0 : askFailures + 1
@@ -189,6 +202,12 @@ final class ShortcutSession {
     - Text：text 是一句问题，最多 80 字。
     - ElementChoice：options 是 2 到 6 个候选，每个只有 label（简短的中文说明，最多 80 字）和 match。match 只能写 role、identifier、titleContains，写法和配方相同；每个候选只能命中界面里一个元素，两个候选不能是同一个元素。value 和 action 照上面原样写。
     一个面板最多 8 个组件。「都不是」由应用加在候选最后，不要自己写。用户选中的候选会作为 ask_user 的结果回传，其中的 match 可以直接用在配方里。
+    """
+
+    /// Claude Code takes no custom tools; its structured output stands in for them.
+    static let claudeSystemPrompt = systemPrompt + """
+
+    这里没有 save_recipe 和 ask_user 工具，用结构化输出代替：只放一个键，键名是要调用的工具名，值是它的参数；想直接用文字回答时，用 reply 键放文字。
     """
 
     static let askToolName = "ask_user"
