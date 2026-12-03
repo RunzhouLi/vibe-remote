@@ -64,7 +64,7 @@ test "$(plutil -extract CFBundleIdentifier raw -o - "$PLIST")" = \
 test "$(plutil -extract LSUIElement raw -o - "$PLIST")" = "false"
 test "$(plutil -extract CFBundleIconFile raw -o - "$PLIST")" = \
   "VibeRemote.icns"
-test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "11.0"
+test "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST")" = "14.0"
 
 # Updates: the fork's own feed and key, a daily check, and nothing installed or
 # reported without the user.
@@ -158,8 +158,8 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   done
   for arch in arm64 x86_64; do
     BUILD_INFO="$(xcrun vtool -show-build -arch "$arch" "$BINARY")"
-    if ! rg -q '^    minos 11\.0$' <<<"$BUILD_INFO"; then
-      print -u2 "unexpected minimum macOS version for $arch (expected 11.0)"
+    if ! rg -q '^    minos 14\.0$' <<<"$BUILD_INFO"; then
+      print -u2 "unexpected minimum macOS version for $arch (expected 14.0)"
       print -u2 -- "$BUILD_INFO"
       exit 1
     fi

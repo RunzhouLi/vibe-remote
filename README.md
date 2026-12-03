@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/RunzhouLi/vibe-remote/releases/latest"><img src="https://img.shields.io/github/v/release/RunzhouLi/vibe-remote?label=release" alt="最新版本"></a>
-  <img src="https://img.shields.io/badge/macOS-11%2B-black" alt="macOS 11+">
+  <img src="https://img.shields.io/badge/macOS-14%2B-black" alt="macOS 14+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="GPL-3.0-only"></a>
 </p>
 
@@ -82,7 +82,7 @@ Vibe Remote 的不同在于，它只为 Claude 做，并且把 Claude 这一侧�
 | 小米蓝牙遥控器 2 Pro（RC003） | 主力设备，日常使用 |
 | 小米蓝牙语音遥控器普通款（ARN9） | 沿用上游适配，本分叉未单独验证 |
 
-需要 macOS 11 或更高版本。Release 只提供 Apple Silicon 版本；在 Intel Mac 上，安装脚本会自动改为从源码构建（需要 Command Line Tools），这样装的版本不会收到应用内更新，更新时重新运行安装命令即可。暂不支持同时连接两只小米遥控器。
+需要 macOS 14 或更高版本。Release 只提供 Apple Silicon 版本；在 Intel Mac 上，安装脚本会自动改为从源码构建（需要 Command Line Tools），这样装的版本不会收到应用内更新，更新时重新运行安装命令即可。暂不支持同时连接两只小米遥控器。
 
 ## 安装
 

@@ -40,11 +40,18 @@ if [[ "$RELEASE_SIGN" -eq 1 ]]; then
   fi
 fi
 
+# SwiftPM writes the build directory into the binary as the fallback path of the
+# resource-bundle accessors it generates for A2UI and swift-json-schema. Building
+# under the per-user temporary directory keeps the home folder, and the user name
+# in it, out of the shipped app. The app never loads those bundles.
+SCRATCH_PATH="${TMPDIR:-/private/tmp/}"
+SWIFT_BUILD=(xcrun swift build -c "$CONFIGURATION" --scratch-path "${SCRATCH_PATH%/}/vibe-remote-build")
+
 if [[ "$UNIVERSAL" -eq 1 ]]; then
-  xcrun swift build -c "$CONFIGURATION" --triple arm64-apple-macosx11.0
-  ARM64_BIN_DIR="$(xcrun swift build -c "$CONFIGURATION" --triple arm64-apple-macosx11.0 --show-bin-path)"
-  xcrun swift build -c "$CONFIGURATION" --triple x86_64-apple-macosx11.0
-  X86_64_BIN_DIR="$(xcrun swift build -c "$CONFIGURATION" --triple x86_64-apple-macosx11.0 --show-bin-path)"
+  "${SWIFT_BUILD[@]}" --triple arm64-apple-macosx14.0
+  ARM64_BIN_DIR="$("${SWIFT_BUILD[@]}" --triple arm64-apple-macosx14.0 --show-bin-path)"
+  "${SWIFT_BUILD[@]}" --triple x86_64-apple-macosx14.0
+  X86_64_BIN_DIR="$("${SWIFT_BUILD[@]}" --triple x86_64-apple-macosx14.0 --show-bin-path)"
 
   UNIVERSAL_BIN="$ROOT/.build/universal-$CONFIGURATION/$APP_NAME"
   mkdir -p "${UNIVERSAL_BIN:h}"
@@ -55,8 +62,8 @@ if [[ "$UNIVERSAL" -eq 1 ]]; then
   # The vendored xcframework slice is already universal.
   FRAMEWORK_SOURCE="$ARM64_BIN_DIR/Sparkle.framework"
 else
-  xcrun swift build -c "$CONFIGURATION"
-  BIN_DIR="$(xcrun swift build -c "$CONFIGURATION" --show-bin-path)"
+  "${SWIFT_BUILD[@]}"
+  BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
   BIN_PATH="$BIN_DIR/$APP_NAME"
   FRAMEWORK_SOURCE="$BIN_DIR/Sparkle.framework"
 fi

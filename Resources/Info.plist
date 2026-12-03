@@ -41,7 +41,7 @@
     <key>SUVerifyUpdateBeforeExtraction</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
+    <string>14.0</string>
     <key>LSUIElement</key>
     <false/>
     <key>NSBluetoothAlwaysUsageDescription</key>

@@ -45,7 +45,7 @@ test "$(item "*[local-name()='enclosure']/@url")" = "$EXPECTED_URL"
 test "$(item "*[local-name()='enclosure']/@length")" = "$(stat -f %z "$ARCHIVE")"
 test "$(item "*[local-name()='version']")" = "$BUILD"
 test "$(item "*[local-name()='shortVersionString']")" = "$VERSION"
-test "$(item "*[local-name()='minimumSystemVersion']")" = "11.0"
+test "$(item "*[local-name()='minimumSystemVersion']")" = "14.0"
 # Intel Macs, which build from source, must skip this Apple Silicon update.
 test "$(item "*[local-name()='hardwareRequirements']")" = "arm64"
 SIGNATURE="$(item "*[local-name()='enclosure']/@*[local-name()='edSignature']")"

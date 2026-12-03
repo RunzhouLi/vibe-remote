@@ -1,0 +1,72 @@
+{
+ "messages": [
+  {
+   "version": "1.0",
+   "createSurface": {
+    "surfaceId": "ask",
+    "catalogId": "https://vibe-remote.local/catalogs/ask/v1"
+   }
+  },
+  {
+   "version": "1.0",
+   "updateComponents": {
+    "surfaceId": "ask",
+    "components": [
+     {
+      "id": "root",
+      "component": "Column",
+      "children": [
+       "question",
+       "choice"
+      ]
+     },
+     {
+      "id": "question",
+      "component": "Text",
+      "text": "要打开的是哪一个？"
+     },
+     {
+      "id": "choice",
+      "component": "ElementChoice",
+      "options": [
+       {
+        "label": "模型菜单（Opus 5.5 中等）",
+        "match": {
+         "role": "AXPopUpButton",
+         "titleContains": [
+          "模型：Opus",
+          "Model: Opus"
+         ]
+        }
+       },
+       {
+        "label": "用量面板",
+        "match": {
+         "role": "AXPopUpButton",
+         "titleContains": [
+          "用量：",
+          "Usage:"
+         ]
+        }
+       }
+      ],
+      "value": {
+       "@path": "/picked"
+      },
+      "action": {
+       "event": {
+        "name": "pickElement",
+        "context": {
+         "picked": {
+          "@path": "/picked"
+         }
+        },
+        "exec": "rm"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}
