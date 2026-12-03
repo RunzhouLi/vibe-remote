@@ -1,6 +1,6 @@
 # 口述生成无障碍捷径（规格草案）
 
-状态：首版已实现 · 2026-12-02
+状态：首版、第二、第三阶段已实现 · 2026-12-02；第四、第五阶段为草案 · 2026-12-03
 
 ## 背景
 
@@ -406,6 +406,243 @@
 - 编辑窗口直接显示最终效果，例如「主对话：按住 ⌘D；侧边对话：硬件 Fn」，不必读步骤也能看懂。
 - 试运行说明它验证了什么、没验证什么；试运行通过后「保存」更醒目，关闭未保存的窗口时提醒。
 - 生成语音键配方时，把这个应用现有的语音键绑定告诉模型。
+
+## 第四阶段：步骤目录与结构化反馈（草案，2026-12-03）
+
+### 背景
+
+Google 的 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 解决的是「让模型生成界面，客户端安全地渲染」，和配方在解决同一类问题：模型只产出声明式数据，客户端按白名单解释。它的几处设计可以直接借来补现在配方的短板：
+
+| A2UI 的做法 | 配方现在的情况 |
+| --- | --- |
+| 每个 surface 声明 `catalogId`，客户端用 `supportedCatalogIds` 告诉 Agent 自己支持哪些组件 | 配方没有版本。规格首版的 JSON 带 `"version": 1`，但 `Recipe` 的编码只有 `id`、`app`、`name`、`steps`、`request`、`model`，保存后无从知道它按哪套步骤写成 |
+| catalog 是唯一来源：组件 Schema、函数、给模型的说明都从它生成 | 同一份步骤清单分散在四处：解码器的 `switch`、`check` 里的限制、`save_recipe` 工具 Schema 的 `enum`、系统提示的文字。新增步骤要同时改四处，漏改一处模型就会生成解码不了的步骤 |
+| 函数声明 `allowedCallers`、`requiresUserActivation`，渲染端运行时检查 | 「`switcher` 只能出现在打包配方里」「`activateApp` 在用户配方里只能切到所属应用或已在运行的应用」这类规则写在各自的分支里，没有统一的说法 |
+| 校验失败返回错误码（`VALIDATION_FAILED`、`UNALLOWED_CHILD` 等）和出错位置 | 校验结果是中文句子。首版实测已经说明，反馈里列出具体元素能让模型少走两轮，但目前只有歧义这一种错误带元素列表 |
+
+这一阶段只借用 A2UI 的设计，不引入它的代码：配方描述的是动作，不是界面。A2UI 用于模型反问的部分见第五阶段。
+
+第三阶段的复盘也指向同一个问题：唯一性检查只覆盖了动作步骤，漏了分支条件（#25），「按步骤类型零散加检查迟早会漏」。步骤目录让每种步骤在一处声明自己引用哪些界面元素，校验按目录统一遍历。
+
+### 1. 步骤目录
+
+在代码里建一张步骤目录，作为步骤定义的唯一来源。每种步骤一条，包含：
+
+| 字段 | 含义 | 例子 |
+| --- | --- | --- |
+| `type` | 步骤名 | `typeText` |
+| `since` | 从哪一版目录开始有 | `2` |
+| `callers` | 谁能用：`any`，或 `shippedOnly`（只用于打包配方） | `switcher` 为 `shippedOnly` |
+| `scope` | 能作用到哪些应用：`ownApp`（只作用于配方所属应用），或 `ownOrRunning`（所属应用或已在运行的应用） | `activateApp` 在用户配方里为 `ownOrRunning` |
+| `confirm` | 保存前必须让用户看到的内容 | `typeText` 要完整显示将写入的文字 |
+| `isAction` | 是否计入 50 个动作的预算 | `waitFor` 不计 |
+| `targets` | 步骤里哪些字段引用界面元素；唯一性检查和预检按它统一遍历 | `ifExists` 的 `match`、`typeText` 的 `into`、`repeat` 的 `until` |
+| 参数 Schema | 字段、类型、上下限 | `text` 最多 200 字 |
+| 模型说明 | 一两句中文，拼进系统提示 | |
+
+解码器、`check`、`save_recipe` 的 JSON Schema 和系统提示里的步骤说明都从这张目录生成或查表。上下限常量（`maxSteps`、`maxRepeat` 等）保持现在的值，只是改由目录引用。
+
+目录有一个整数版本号：首版三种步骤为 `1`，第二阶段的步骤集为 `2`，加上第三阶段的 `focused` 和 `pressToTalk` 为 `3`，也就是目前的版本。
+
+### 2. 配方带上目录版本
+
+- 配方 JSON 增加 `catalog` 字段，值为写成它时的目录版本，例如 `"catalog": 3`。模型不填这个字段，由应用在解析成功后写入。
+- 读取时：
+  - 没有 `catalog` 的已保存配方视为 `3`，现有绑定不受影响。
+  - `catalog` 高于本机目录版本，配方不运行。按键页标为「需要新版本 Vibe Remote」，运行时的提示也这样说，不报解析失败。
+  - 配方用到的步骤在它声明的版本里不存在，视为损坏，按失效处理。
+- 打包的 `builtin.json` 也写上 `catalog`，自测检查它不高于代码里的目录版本。
+
+这样以后再增加步骤类型，旧版本应用遇到新配方时能给出明确原因，而不是报「无法识别的步骤」。
+
+### 3. 结构化校验与预检反馈
+
+校验、预检、试运行的每条问题统一成三部分：
+
+```text
+<代码> 第 <步骤编号> 步：<中文说明>[；涉及：<元素标签> @<path>、…]
+```
+
+代码表：
+
+| 代码 | 含义 | 是否附元素 |
+| --- | --- | --- |
+| `INVALID_STEP` | JSON 解码失败、未知字段或步骤类型 | 否 |
+| `LIMIT_EXCEEDED` | 步数、嵌套、循环次数、最坏动作数、文字长度、菜单层级超限 | 否 |
+| `FORBIDDEN` | 禁用的组合键、菜单项，或违反 `callers`、`scope` | 否 |
+| `NOT_FOUND` | 条件在界面里找不到元素 | 附最接近的 3 个元素（同角色，标题部分重合） |
+| `AMBIGUOUS` | 条件命中多个元素 | 附命中的元素，最多 5 个 |
+| `WRONG_TARGET` | 元素存在但类型不对，例如 `typeText` 指向按钮 | 附该元素 |
+| `TIMEOUT` | `waitFor` 或 `until` 超时 | 否 |
+| `BUDGET_STOP` | 运行超过 50 个动作或 10 秒，被执行器截停 | 否 |
+| `ACTION_FAILED` | 元素找到了，但 `AXPress` 等调用返回失败 | 附该元素 |
+
+- 代码供模型和自测使用；调试窗口里只显示中文说明和元素，不显示代码。
+- `NOT_FOUND` 附上最接近的元素，是把首版「列出歧义元素」的经验推广到找不到的情况：模型最常见的错误是标题片段写得和界面差一点。
+- 运行日志只记录代码和步骤编号，不记录元素标题，和现在「不记录界面内容」的约定一致。
+
+### 4. 系统提示与工具 Schema 由目录生成
+
+- `save_recipe` 的步骤 `enum` 只列出 `callers` 为 `any` 的步骤，参数的上下限取自目录。
+- 系统提示里的步骤说明按目录顺序拼接，规则部分（只引用快照里的元素、标题给出中英文写法等）保持手写。
+- 生成结果仍然逐字固定：同一版本的目录生成的提示和 Schema 完全相同，保证多轮调试的稳定前缀和提示缓存不受影响。
+
+### 不做
+
+- 不接入 A2UI SDK，不用 A2UI 格式描述配方。
+- 不做目录协商：配方只在本机生成、本机运行，应用知道自己的目录版本，不需要像 A2UI 那样在 Agent 和客户端之间交换能力清单。只有以后支持导入导出配方时才需要再考虑。
+- 不改变现有步骤的语义和上下限。
+
+### 验收
+
+- 自测：目录里的每个步骤都能被解码、编码回原样，且出现在 Schema 的 `enum` 里（`shippedOnly` 的除外）；新增一个只在目录里登记的假步骤后，解码、校验、Schema 和系统提示都能识别它，不需要改其他代码。
+- 自测：没有 `catalog` 的旧配方按 `3` 读取；`catalog` 高于本机版本的配方不运行，并给出「需要新版本」的原因。
+- 自测：每个错误代码至少有一个用例，`NOT_FOUND`、`AMBIGUOUS`、`WRONG_TARGET` 附上的元素和顺序固定。
+- 自测：同一版本目录两次生成的系统提示和 Schema 逐字节相同。
+- 真机：故意说一个标题差一个字的需求，确认 `NOT_FOUND` 附上的候选元素能让模型在第二轮改对。
+
+## 第五阶段：模型反问（草案，2026-12-03）
+
+### 背景
+
+现在模型每一轮只能做两件事：调用 `save_recipe` 交出配方，或者用文字回答（第三阶段）。需求含糊时，它要么猜一版配方等预检失败，要么用文字提问，再由用户开口或打字回答。遥控器上最顺手的操作其实是方向键加确定键，可模型没法给出让用户「选」的东西。
+
+这一阶段给模型加一个 `ask_user` 工具：模型用 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 描述一个小面板，调试窗口把它渲染出来，用户用方向键挑一个候选并按确定键，选择结果作为工具结果回传给模型。
+
+### 验证（2026-12-03，分支 `spike/a2ui-ask-user`）
+
+| 项目 | 结果 |
+| --- | --- |
+| A2UI 的 SwiftUI 渲染器（`A2UISwiftUI`） | 用 Command Line Tools 编译失败：它使用 SwiftUI 的 `@Entry` 宏，宏插件只随完整 Xcode 提供。本项目的构建、发布脚本和 Intel 上的源码安装都只依赖 Command Line Tools |
+| A2UI 核心层（`A2UISwiftCore` 与核心层的 `BasicCatalog`） | 编译通过，负责消息解析、Schema 校验、数据绑定和动作 |
+| 结构校验 | 合法面板通过；用了清单外的组件、给选项加未声明的字段、往动作里加字段、缺少 `action`、引用不存在的组件，五种写法都被拒绝，错误带 JSON 指针，例如 `VALIDATION_FAILED /components/2/action` |
+| 方向键与确定键 | 用自己的 SwiftUI 视图渲染，真实 Claude 窗口上：↑↓ 在候选间移动并实时框出对应元素，回车回传 `pickElement`。按键是用 `CGEvent.postToPid` 模拟的，没有用实体遥控器验证 |
+| Claude Sonnet 5.5（Magpie） | 强制反问 10 次全部合法。不强制时，模糊需求 3 次都反问，明确需求 3 次都直接给配方；已有歧义反馈的需求 3 次都直接改对了配方，没有多问 |
+| Gemini 3.5 Flash Lite（Magpie） | 反问 8 次全部不合法，带着校验错误重试 8 次也全部失败；强制反问 5 次都被忽略，直接给了配方 |
+| 体积与构建 | release 二进制 3.7 MB → 9.0 MB；clean release 构建 49 秒 → 102 秒（多出 swift-syntax） |
+
+验证中发现的问题，下文的设计都已针对处理：
+
+- **候选不能用树路径定位。** 几分钟内 Claude 窗口里模型菜单的 path 从 `…2.0.10.0` 变成 `…2.0.11.0`，旧 path 框中了另一个元素。候选改用与配方相同的 `match`。
+- **结构校验管不了语义。** Sonnet 在含糊需求的 8 个面板里都写出了 `titleContains: ["模型"]`，同时命中模型菜单和用量面板，和配方的歧义错误一样，A2UI 的 Schema 校验发现不了。
+- **自定义组件必须用 `$ref` 引用 A2UI 的公共类型。** A2UI 靠被引用类型的名字判断属性怎么解析，`action` 只写 `{"type": "object"}` 时会被静默忽略，按确定键没有任何反应。
+- **macOS 焦点有两个细节。** 普通 `.focusable()` 受系统「键盘导航」设置影响，要用 `.focusable(interactions: .edit)`；在 `onAppear` 里设焦点会丢，要等窗口成为 key window 后再设。
+- **面板里的独立按钮用方向键到不了。** 焦点停在候选列表里，所以「都不是」做成列表的最后一项，不做成单独的按钮。
+
+### 决定
+
+- 最低系统版本从 macOS 11 提到 macOS 14。
+- 只引入 A2UI 的核心层，版本精确锁定；不用 `A2UISwiftUI`，面板组件自己用 SwiftUI 实现。构建继续只依赖 Command Line Tools。
+- 面板只放进调试窗口，不做独立浮层。
+
+### 1. `ask_user` 工具
+
+- 参数是 `messages`：一个 A2UI 1.0 消息数组，依次为 `createSurface` 和 `updateComponents`。不接受 `updateDataModel`、`deleteSurface`、`callRendererFunction` 等其他消息。
+- 每轮最多一个面板。新的面板替换旧的；用户开口说话或打字也会收起当前面板。
+- `tool_choice` 用 `auto`。`save_recipe`、`ask_user` 和文字回答都是正常结果，不再强制工具调用：第三阶段已发现开了思考的模型不遵守强制 `tool_choice`。
+- 系统提示要求：能确定目标时直接给配方；拿不准用户指的是哪个元素时用 `ask_user`，不猜；问题一句话，不写说明文字。
+
+### 2. 组件清单
+
+清单 id 为 `https://vibe-remote.local/catalogs/ask/v1`，协议版本 `1.0`。只开放三种组件：
+
+| 组件 | 用途 | 限制 |
+| --- | --- | --- |
+| `Column` | 根容器 | 只能作根 |
+| `Text` | 一句问题 | 最多 80 字 |
+| `ElementChoice` | 在界面元素里选一个 | 候选 2 到 6 个 |
+
+`ElementChoice` 的字段：
+
+- `options`：每项是 `label`（中文说明，最多 80 字）和 `match`。`match` 只允许 `role`、`identifier`、`titleContains`，写法和配方相同；不开放 `focused`，因为面板只针对当前界面上看得见的元素。
+- `value`：`{"@path": "/picked"}`，用 `$ref` 指向 A2UI 的 `DataBinding`。
+- `action`：`{"event": {"name": "pickElement", "context": {"picked": {"@path": "/picked"}}}}`，用 `$ref` 指向 A2UI 的 `Action`。
+
+一个面板最多 8 个组件。「都不是」由应用自动加在候选末尾，不由模型声明。
+
+组件和字段的说明由清单生成后拼进系统提示，和第四阶段的步骤目录一样，同一版本逐字节固定。
+
+### 3. 两层校验
+
+模型的面板在显示前依次通过：
+
+1. **结构**：A2UI 核心层按严格模式校验（`ValidationConfig.strict`）。
+2. **语义**：每个候选的 `match` 在生成时的快照里必须恰好命中一个元素，且两个候选不能命中同一个元素。这一步复用配方的唯一性检查。
+
+任一层失败时，按第四阶段的反馈格式回传给模型并自动重试一次：
+
+```text
+INVALID_SURFACE /components/2/action：Required property 'action' is missing
+AMBIGUOUS 候选 2：命中 2 个元素（AXPopUpButton「模型：Opus 5.5 中等」@…、AXPopUpButton「用量：每周 · 所有模型」@…），需要更具体
+```
+
+`INVALID_SURFACE` 是这一阶段新增的代码，附 A2UI 的错误码和 JSON 指针。重试仍然失败时，不显示面板，把模型写的问题文字作为普通回复显示，用户照常口述回答。
+
+**按会话降级**：同一个调试会话里，`ask_user` 连续两次校验失败（含重试）后，本会话不再提供这个工具，只保留 `save_recipe` 和文字回答，并在运行日志里记一行。这样小模型不必单独列入名单，也不会反复浪费请求：Flash Lite 的实测就是这种情况。
+
+### 4. 渲染与操作
+
+- 面板显示在调试窗口的对话列表底部，问题在上，候选在下。
+- 打开时焦点直接落在候选列表上：用 `.focusable(interactions: .edit)`，窗口成为 key window 后再设置焦点。
+- ↑↓ 在候选间移动，到头后循环；确定键选中；返回键等同于「都不是」。
+- 这四个键不走按键图层。Vibe Remote 自己在前台时用的是全局图层（设置里不能给自己单独加一层），而全局图层的默认值里返回键是 ⌫、Esc 在电源键上，用户还可能改过上下和确定。所以面板拿到焦点期间，`BridgeAppModel` 收到上、下、确定、返回的单击时不查图层，直接交给面板；面板失去焦点或关闭后恢复按图层处理。其余按键，包括按住语音键说话，照常按全局图层。
+- 每次移动后按当前界面实时匹配这一项的 `match`，用现有的 `ElementHighlight` 框出元素 1.5 秒。命中数不是 1 时（界面在生成之后变了），这一项标出「界面里找不到」或「命中多个」，仍然可以选，回传时一并告诉模型。
+- 列表右侧用淡色小字显示元素的角色和标题片段，不显示 path。
+
+### 5. 回传
+
+选中后，用户的选择作为 `ask_user` 这次调用的工具结果回传给模型：
+
+```text
+用户选了：模型菜单（Opus 5.5 中等）
+match：{"role":"AXPopUpButton","titleContains":["模型：Opus","Model: Opus"]}
+当前界面命中 1 个
+```
+
+选「都不是」时回传「用户表示都不是，请等待用户补充说明」，并把焦点交回输入框，方便直接按住语音键补充。
+
+`match` 原样回传，模型可以直接写进下一版配方。
+
+### 6. 隐私与会话
+
+- 面板和选择结果只存在调试会话里，随会话一起过期和清除，不写入磁盘。
+- 回传的内容来自已经发给模型的快照，没有新增发送任何界面信息。
+- 运行日志只记 `ASK shown|picked|none|invalid|disabled` 和候选数，不记问题文字和元素标题。
+
+### 7. 构建与发布
+
+| 位置 | 改动 |
+| --- | --- |
+| `Package.swift` | `swift-tools-version` 6.1，`platforms` 改为 `.macOS(.v14)`；精确锁定 `a2ui-project/a2ui` 的版本，只依赖 `A2UISwiftCore` 和 `BasicCatalog`；`swift-json-schema` 只用来构造自定义组件的 Schema，跟随 A2UI 锁定的小版本 |
+| `Resources/Info.plist` | `LSMinimumSystemVersion` 改为 `14.0` |
+| `scripts/build-app.sh` | 构建三元组从 `macosx11.0` 改为 `macosx14.0` |
+| `scripts/verify-app.sh` | 期望的最低版本改为 `14.0` |
+| `scripts/install.sh` | 版本检查改为 14，提示「需要 macOS 14 或更高版本」 |
+| README | 系统要求改为 macOS 14+ |
+| `THIRD_PARTY_NOTICES.md` | 增加随应用分发的 A2UI（Apache-2.0）、swift-collections（Apache-2.0）和 swift-json-schema（MIT）的声明；swift-syntax 只在编译期展开宏，不进入应用。Apache-2.0 与本项目的 GPL-3.0-only 兼容 |
+
+发布时检查 `appcast.xml` 里新版本带有 `sparkle:minimumSystemVersion` 为 `14.0`。`generate_appcast` 会从应用的 `LSMinimumSystemVersion` 读取这个值，这样 macOS 11–13 的用户不会收到装不上的更新。
+
+`scripts/test.sh` 用 `swiftc` 直接编译源文件，链接不到 Swift 包，所以：
+
+- 语义校验、反馈文本和按会话降级写成不依赖 A2UI 的纯 Swift 代码，纳入现有自测。
+- 结构校验的用例放在 `Tests/fixtures/ask/` 下（合法面板和每种越界写法各一份，文件名写明期望的错误码）。组件清单和面板解析放进独立的库目标 `AskSurface`（应用是可执行目标，别的目标无法引用它的代码），应用和新增的小型可执行目标 `AskSurfaceCheck` 共用；`AskSurfaceCheck` 逐个校验用例并比对错误码，`scripts/test.sh` 用 `swift run AskSurfaceCheck Tests/fixtures/ask` 调用它。不用 `swift test`：只有 Command Line Tools 时找不到 `Testing` 模块（2026-12-03 实测，现有测试目标同样如此）。
+
+### 不做
+
+- 不用 `A2UISwiftUI` 和基础清单的其余组件。
+- 不用 A2UI 的函数调用（`callRendererFunction`、`callAgentFunction`），不向模型同步数据模型，不做流式的部分面板。
+- 不做参数表单，例如确认 `typeText` 的文字或 `repeat` 的次数。需要时再新增组件。
+- 不把面板用在调试窗口以外，例如 Claude Code 运行中的提问。
+
+### 验收
+
+- 自测：候选唯一性检查覆盖命中 0 个、命中多个、两个候选命中同一元素；反馈文本格式固定；连续两次失败后本会话不再提供 `ask_user`。
+- `AskSurfaceCheck`：`Tests/fixtures/ask/` 里的合法面板通过严格校验，每种越界写法得到文件名里期望的错误码和 JSON 指针。
+- 真机：用实体遥控器在调试窗口里完成「↓ 选中、框出元素、确定、模型据此给出配方、预检通过」一整轮；把全局图层的上键改成别的动作后再走一遍，面板里仍按上移动；返回键选「都不是」。
+- 真机：对 Claude 桌面版说「打开模型那个菜单」，在模型菜单和用量面板同时存在时，模型要么直接给出只命中模型菜单的配方，要么反问；不出现命中两个元素的配方。
+- 真机：用一个小模型（例如 Gemini 3.5 Flash Lite）生成，确认失败两次后自动降级为文字反问，调试流程不中断。
+- 发布：`verify-app.sh` 通过；生成的 `appcast.xml` 带 `sparkle:minimumSystemVersion` 14.0。
 
 ## 已验证
 
