@@ -82,12 +82,40 @@ enum ModelProvider {
         return ModelEndpoint(base: "http://\(gateway.addr)", apiKey: nil, isMagpie: true)
     }
 
-    /// Every user has Claude Code signed in; a GUI app does not get the shell's
-    /// PATH, so it is looked for where its installers put it.
-    static func claudeCode(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
-        ([".local/bin/claude", ".claude/local/claude", ".npm-global/bin/claude", ".bun/bin/claude"].map { home.appendingPathComponent($0) } +
-            ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"].map { URL(fileURLWithPath: $0) })
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    /// Every user has Claude Code signed in. A GUI app does not get the shell's
+    /// PATH, so it is looked for where installers put it, then in nvm's newest
+    /// Node, then by asking the user's login shell. Blocks while the shell runs.
+    static func claudeCode(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        shell: String? = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+    ) -> URL? {
+        let fixed = [".local/bin/claude", ".claude/local/claude", ".npm-global/bin/claude", ".bun/bin/claude", ".volta/bin/claude"]
+            .map { home.appendingPathComponent($0) } +
+            ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"].map { URL(fileURLWithPath: $0) }
+        let nvm = home.appendingPathComponent(".nvm/versions/node")
+        let nodes = ((try? FileManager.default.contentsOfDirectory(atPath: nvm.path)) ?? [])
+            .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+            .map { nvm.appendingPathComponent($0).appendingPathComponent("bin/claude") }
+        return (fixed + nodes).first { FileManager.default.isExecutableFile(atPath: $0.path) } ?? shell.flatMap(claudeOnShellPath)
+    }
+
+    /// `-i` too, because nvm and most PATH edits live in .zshrc, which a login
+    /// shell alone skips. Startup files may print, so only the last line counts.
+    private static func claudeOnShellPath(_ shell: String) -> URL? {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: shell)
+        process.arguments = ["-l", "-i", "-c", "command -v claude"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if process.isRunning { process.terminate() } }
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return text.split(separator: "\n").last
+            .map { URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespaces)) }
+            .flatMap { $0.path.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
     }
 
     static let claudeModelPrefix = "claude-code:"
