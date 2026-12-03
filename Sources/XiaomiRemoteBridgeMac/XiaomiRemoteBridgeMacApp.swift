@@ -48,9 +48,11 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             switch event {
             case .waiting:
                 guard let self else { return }
-                self.hud.show("松开，再按一下语音键接着说", seconds: self.model.settings.voiceContinuationGrace)
+                self.hud.showProminent("请重按", detail: "松开，再按一下语音键接着说", seconds: self.model.settings.voiceContinuationGrace)
             case .resumed: self?.hud.show("接着说吧")
             case .ended: self?.hud.hide()
+            case let .countdown(left): self?.hud.showProminent("\(left)", detail: "秒后断开 · 可以松开重按了", seconds: 1.5)
+            case .cut: self?.hud.showProminent("请重按", detail: "已说满 1 分钟，松开再按一下语音键继续", seconds: 4)
             }
         }
         NotificationCenter.default.publisher(for: .voiceShortcutFailed)

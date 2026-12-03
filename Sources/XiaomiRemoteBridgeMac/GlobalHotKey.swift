@@ -70,6 +70,8 @@ final class TransientHUD {
         defer: true
     )
     private let label = NSTextField(labelWithString: "")
+    /// Fills the panel behind the label only in the prominent style.
+    private let tint = NSView()
     private var hideWork: DispatchWorkItem?
 
     init() {
@@ -84,21 +86,54 @@ final class TransientHUD {
         background.state = .active
         background.wantsLayer = true
         background.layer?.cornerRadius = 12
-        label.font = .systemFont(ofSize: 15, weight: .medium)
+        background.layer?.masksToBounds = true
+        tint.wantsLayer = true
+        tint.layer?.backgroundColor = NSColor.systemOrange.cgColor
+        tint.autoresizingMask = [.width, .height]
+        label.maximumNumberOfLines = 0
+        background.addSubview(tint)
         background.addSubview(label)
         panel.contentView = background
     }
 
     func show(_ text: String, seconds: TimeInterval = 1) {
+        present(
+            NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.labelColor]),
+            seconds: seconds,
+            prominent: false
+        )
+    }
+
+    /// Large, orange and centred on screen, for a prompt the user has to act on now.
+    func showProminent(_ title: String, detail: String, seconds: TimeInterval) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.paragraphSpacing = 6
+        let text = NSMutableAttributedString(
+            string: title + "\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 56, weight: .heavy), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
+        )
+        text.append(NSAttributedString(
+            string: detail,
+            attributes: [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
+        ))
+        present(text, seconds: seconds, prominent: true)
+    }
+
+    private func present(_ text: NSAttributedString, seconds: TimeInterval, prominent: Bool) {
         guard let screen = NSScreen.main else { return }
-        label.stringValue = text
+        label.attributedStringValue = text
         label.sizeToFit()
-        label.setFrameOrigin(NSPoint(x: 20, y: 12))
-        let size = NSSize(width: label.frame.width + 40, height: label.frame.height + 24)
+        let padding = prominent ? NSSize(width: 48, height: 28) : NSSize(width: 20, height: 12)
+        label.setFrameOrigin(NSPoint(x: padding.width, y: padding.height))
+        tint.isHidden = !prominent
+        panel.contentView?.layer?.cornerRadius = prominent ? 24 : 12
+        let size = NSSize(width: label.frame.width + padding.width * 2, height: label.frame.height + padding.height * 2)
+        let frame = screen.visibleFrame
         panel.setFrame(
             NSRect(
-                x: screen.visibleFrame.midX - size.width / 2,
-                y: screen.visibleFrame.minY + screen.visibleFrame.height * 0.18,
+                x: frame.midX - size.width / 2,
+                y: prominent ? frame.midY - size.height / 2 : frame.minY + frame.height * 0.18,
                 width: size.width,
                 height: size.height
             ),

@@ -167,6 +167,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     }
 
     private var voiceStreamStartedAt: Date?
+    private let voiceCountdown = VoiceLimitCountdown()
     @Published private(set) var batteryLevel: Int?
 
     func play(_ sound: FeedbackSound) {
@@ -495,7 +496,9 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         audioDiagnosticsRefreshController.beginActiveSession()
         updateVoiceFunctionKeyState(streaming: true)
         isStreaming = true
-        voiceStreamStartedAt = Date()
+        let started = Date()
+        voiceStreamStartedAt = started
+        voiceCountdown.start(at: started) { [weak self] left in self?.onVoiceContinuation?(.countdown(left)) }
     }
 
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didUpdateBatteryLevel percent: Int) {
@@ -506,9 +509,13 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     func bluetoothBridgeDidStopVoice(_ bridge: XiaomiBluetoothBridge) {
         updateVoiceFunctionKeyState(streaming: false)
         isStreaming = false
+        voiceCountdown.stop()
         if let started = voiceStreamStartedAt, Date().timeIntervalSince(started) >= VoiceContinuation.firmwareLimit {
             // The remote cut a long hold; this cue tells the user to press again.
             play(.ready)
+            // A held chord gets its "press again" prompt from the HID monitor;
+            // hardware Fn has no chord to carry over, so it is prompted here.
+            if case .hardwareFn = appliedVoiceBinding { onVoiceContinuation?(.cut) }
         }
         voiceStreamStartedAt = nil
         endRemoteAudioDiagnosticsSession()

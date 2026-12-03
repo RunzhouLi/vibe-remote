@@ -348,7 +348,7 @@ final class HIDRemoteMonitor {
                 continue
             }
             if heldVoiceChord.isHeld, let downAt = voiceKeyDownAt,
-               now - downAt >= VoiceContinuation.firmwareLimit {
+               VoiceContinuation.carriesOver(heldFor: now - downAt) {
                 let release = DispatchWorkItem { [weak self] in
                     AppLogger.shared.write("VOICE CONTINUE expired")
                     _ = self?.releaseHeldVoiceChord()

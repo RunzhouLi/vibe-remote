@@ -446,13 +446,54 @@ enum VoiceContinuation {
     static let firmwareLimit: TimeInterval = 59.5
     static let graceChoices: [TimeInterval] = [10, 20, 30, 60]
     static let defaultGrace: TimeInterval = 30
+    /// How long before the cut the countdown starts.
+    static let countdownLead: TimeInterval = 10
 
     enum Event {
-        /// The firmware cut a hold; a fresh press within `grace` continues it.
+        /// The hold was let go in the countdown or cut by the firmware; a fresh
+        /// press within `grace` continues it.
         case waiting
         case resumed
         /// The held chord was let go without a fresh press.
         case ended
+        /// Whole seconds left before the firmware cuts the hold.
+        case countdown(Int)
+        /// The firmware cut a hardware-Fn hold, which has no chord to carry
+        /// over: the user has to press again.
+        case cut
+    }
+
+    /// Whether letting go keeps the chord held for a fresh press: from the
+    /// countdown on, so the user may press again before the cut, not only after.
+    static func carriesOver(heldFor: TimeInterval) -> Bool {
+        heldFor >= firmwareLimit - countdownLead
+    }
+
+    /// The countdown shown in the last `countdownLead` seconds of a hold, or
+    /// nil outside that window.
+    static func secondsLeft(elapsed: TimeInterval) -> Int? {
+        let left = firmwareLimit - elapsed
+        guard left > 0, left <= countdownLead else { return nil }
+        return Int(left.rounded(.up))
+    }
+}
+
+/// Ticks once a second through the countdown of one hold, on the main run loop.
+final class VoiceLimitCountdown {
+    private var timer: Timer?
+
+    func start(at started: Date, onTick: @escaping (Int) -> Void) {
+        stop()
+        let timer = Timer(fire: started + VoiceContinuation.firmwareLimit - VoiceContinuation.countdownLead, interval: 1, repeats: true) { _ in
+            VoiceContinuation.secondsLeft(elapsed: Date().timeIntervalSince(started)).map(onTick)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
     }
 }
 

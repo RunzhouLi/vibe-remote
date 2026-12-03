@@ -2063,6 +2063,18 @@ do {
     )
 }
 
+check(
+    VoiceContinuation.secondsLeft(elapsed: 49) == nil &&
+        VoiceContinuation.secondsLeft(elapsed: 49.5) == 10 &&
+        VoiceContinuation.secondsLeft(elapsed: 50.2) == 10 &&
+        VoiceContinuation.secondsLeft(elapsed: 58.6) == 1 &&
+        VoiceContinuation.secondsLeft(elapsed: 59.5) == nil &&
+        !VoiceContinuation.carriesOver(heldFor: 49) &&
+        VoiceContinuation.carriesOver(heldFor: 50) &&
+        VoiceContinuation.carriesOver(heldFor: 60),
+    "voice limit: the countdown runs 10…1 before the cut, and letting go in it keeps the chord for a fresh press"
+)
+
 print("RESULT passed=\(passed) failed=\(failed)")
 if failed > 0 {
     exit(1)
