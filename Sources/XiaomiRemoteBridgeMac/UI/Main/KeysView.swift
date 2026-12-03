@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Every key's gestures at once, around the remote; the card under the pointer
 /// is linked to its key by a line. A narrow window drops the line and lists the
@@ -12,6 +13,9 @@ struct KeysView: View {
     @State private var selected: RemoteButton?
     @State private var hovered: RemoteButton?
     @State private var recording: KeyTrigger?
+    /// The gesture being dragged onto another, and the one it would land on.
+    @State private var dragging: KeyTrigger?
+    @State private var dropTarget: KeyTrigger?
     /// The gesture a voice shortcut is being written for, and the recipe being reworked.
     @State private var composing: Composing?
     /// `nil` edits the layer for all apps.
@@ -195,6 +199,33 @@ struct KeysView: View {
         }
         .buttonStyle(.plain)
         .help(bindingHelp(trigger))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(dropTarget == trigger ? Palette.accent : Color.clear, lineWidth: 2)
+        )
+        .modifier(Movable(trigger: trigger, isOn: trigger != .tap(.microphone), dragging: $dragging, dropTarget: $dropTarget) {
+            swapBindings(trigger, $0)
+        })
+    }
+
+    /// Dropping one gesture on another trades what they do; onto an empty one it
+    /// moves. In an app layer a gesture handed what 所有应用 already gives it
+    /// follows 所有应用 again rather than keeping a copy.
+    private func swapBindings(_ target: KeyTrigger, _ source: KeyTrigger) {
+        let moved = shownBinding(source)
+        let displaced = shownBinding(target)
+        [(target, moved), (source, displaced)].forEach { trigger, binding in
+            let global = settings.binding(for: trigger, app: nil)
+            if let app = layerApp, binding == (global?.isDisabled == true ? nil : global) {
+                model.clearBinding(for: trigger, app: app)
+                return
+            }
+            guard let binding else {
+                clear(trigger)
+                return
+            }
+            model.setBinding(binding, for: trigger, app: layerApp)
+        }
     }
 
     private func gestureName(_ trigger: KeyTrigger) -> String {
@@ -393,6 +424,55 @@ struct KeysView: View {
             .filter { $0 != Bundle.main.bundleIdentifier && settings.bindingLayers.appOverrides[$0] == nil }
             .map(AppIdentity.init)
             .sorted { $0.name < $1.name }
+    }
+}
+
+/// Lets a gesture cell be dragged onto another; the voice key's hold-to-talk
+/// cell takes no part, since nothing else can do its job.
+private struct Movable: ViewModifier {
+    let trigger: KeyTrigger
+    let isOn: Bool
+    @Binding var dragging: KeyTrigger?
+    @Binding var dropTarget: KeyTrigger?
+    let onDrop: (KeyTrigger) -> Void
+
+    func body(content: Content) -> some View {
+        guard isOn else { return AnyView(content) }
+        return AnyView(
+            content
+                .onDrag {
+                    dragging = trigger
+                    return NSItemProvider(object: trigger.storageKey as NSString)
+                }
+                .onDrop(of: [UTType.plainText], delegate: Delegate(modifier: self))
+        )
+    }
+
+    private struct Delegate: DropDelegate {
+        let modifier: Movable
+
+        func validateDrop(info: DropInfo) -> Bool {
+            modifier.dragging.map { $0 != modifier.trigger } ?? false
+        }
+
+        func dropEntered(info: DropInfo) {
+            guard validateDrop(info: info) else { return }
+            modifier.dropTarget = modifier.trigger
+        }
+
+        func dropExited(info: DropInfo) {
+            if modifier.dropTarget == modifier.trigger { modifier.dropTarget = nil }
+        }
+
+        func performDrop(info: DropInfo) -> Bool {
+            defer {
+                modifier.dragging = nil
+                modifier.dropTarget = nil
+            }
+            guard let source = modifier.dragging, source != modifier.trigger else { return false }
+            modifier.onDrop(source)
+            return true
+        }
     }
 }
 
