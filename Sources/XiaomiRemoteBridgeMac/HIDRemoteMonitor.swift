@@ -78,29 +78,11 @@ final class HIDRemoteMonitor {
     private var switcherConsumed = Set<RemoteButton>()
     private var gestures = KeyGestureEngine()
     private var gestureDeadline: DispatchWorkItem?
-    private var reconfiguring = false
-    private var reportedReading = false
-    /// Runtime action gate. When true (bridge runtime disabled) the monitor keeps
-    /// reading the device and still parses the voice-key edge (so the double-click
-    /// detector can restore the bridge), but injects no keyboard/mouse/system
-    /// actions and runs no repeats.
-    private var actionsSuppressed = false
     private(set) var status = "按键映射未启用"
     var onStatus: ((String) -> Void)?
-    /// Emits the RC003 microphone (F5) key edge for the double-click and the
-    /// voice-binding reconcile. Never consumes or alters keys.
+    /// Emits the RC003 microphone (F5) key edge for the voice-binding reconcile.
+    /// Never consumes or alters keys.
     var onVoiceKeyEdge: ((RemoteEventEdge) -> Void)?
-    /// Fired SYNCHRONOUSLY, on the main run loop, immediately BEFORE every forced
-    /// balancing `.up` and on every adopted-device generation change — even when
-    /// reader health does not flip (e.g. a present-device removal keeps the watcher
-    /// healthy). The coordinator resets only the double-click detector here so a
-    /// synthetic `.up` cannot complete an in-flight double-click; the balancing
-    /// `.up` that follows still releases the held key.
-    var onGestureInvalidate: (() -> Void)?
-    /// Fired on the main run loop whenever this monitor starts or stops actually
-    /// reading the RC003 device, so the coordinator can re-select the single F5
-    /// reader (HID monitor vs. standalone fallback) by real health.
-    var onReaderHealthChange: (() -> Void)?
     /// Final live-system mapping audit immediately before adopting a matching
     /// device. This closes the race where the IOHID service appears after the
     /// settings/model callback that initially prepared a custom voice binding.
@@ -127,35 +109,11 @@ final class HIDRemoteMonitor {
     /// healthy watcher across connect/disconnect.
     var isReadingRemoteKeys: Bool { lifecycle.pipelineReady }
 
-    /// Whether the RC003 is currently being read exclusively (seized). Only then
-    /// can the disabled bridge fully suppress ordinary keys; otherwise the UI must
-    /// honestly warn that native key behaviour may remain.
-    var isExclusivelyReading: Bool { activeDevice != nil && activeDeviceIsSeized }
     var isVoiceKeyPressed: Bool { voiceKeyIsDown }
 
     /// The present-device generation an input-report callback tags its report with,
     /// or `nil` when no device is present (so the report is dropped).
     fileprivate var currentReportGeneration: UInt64? { lifecycle.activeGeneration }
-
-    /// Toggles the runtime action gate. Suppressing immediately cancels any active
-    /// repeat and drops held-usage state so nothing is left injected; the monitor
-    /// keeps reading and still emits the voice-key edge. Un-suppressing resumes
-    /// normal mapping on the next report.
-    func setActionsSuppressed(_ suppressed: Bool) {
-        guard suppressed != actionsSuppressed else { return }
-        actionsSuppressed = suppressed
-        guard suppressed else { return }
-        repeatTimers.values.forEach { $0.cancel() }
-        repeatTimers.removeAll()
-        resetGestures()
-        releaseHeldVoiceChord()
-        closeSwitcher()
-        // Forget held usages so a later release does not try to re-arm the
-        // suppressor, and so no repeat can resume. Injected key/system events are
-        // atomic down+up pairs, so there is no held synthetic key to release.
-        activeUsages.removeAll()
-        AppLogger.shared.write("HID ACTIONS suppressed")
-    }
 
     static var inputMonitoringAccess: IOHIDAccessType {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
@@ -171,15 +129,7 @@ final class HIDRemoteMonitor {
     }
 
     func start() {
-        // Suppress health notifications from the teardown below so a restart does
-        // not transiently flap the reader selection; the deferred sync reports the
-        // single final state (reading or not) to the coordinator instead.
-        reconfiguring = true
         stop()
-        defer {
-            reconfiguring = false
-            syncReaderHealth()
-        }
         let inputGranted = Self.isInputMonitoringGranted
         let accessibilityGranted = KeyboardInjector.isAccessibilityTrusted
         AppLogger.shared.write(
@@ -269,17 +219,6 @@ final class HIDRemoteMonitor {
         }
         // Pipeline closed: no watcher, no present device, no live generation.
         lifecycle.closePipeline()
-        syncReaderHealth()
-    }
-
-    /// Notifies the coordinator only when the reading state actually flips, so a
-    /// no-op stop or a mid-restart teardown does not churn the reader selection.
-    private func syncReaderHealth() {
-        guard !reconfiguring else { return }
-        let reading = isReadingRemoteKeys
-        guard reading != reportedReading else { return }
-        reportedReading = reading
-        onReaderHealthChange?()
     }
 
     fileprivate func deviceDidMatch(result: IOReturn, device: IOHIDDevice) {
@@ -331,10 +270,6 @@ final class HIDRemoteMonitor {
         case .present:
             activeDevice = device
             activeDeviceIsSeized = seized
-            // A freshly adopted device is a new generation: drop any in-flight
-            // double-click so a gesture straddling a reconnect cannot be completed
-            // by edges from two different device generations.
-            onGestureInvalidate?()
             if seized {
                 updateStatus("RC003 按键映射已连接（独占模式）")
                 AppLogger.shared.write("HID CONNECTED mode=seized")
@@ -345,8 +280,7 @@ final class HIDRemoteMonitor {
             }
             // A successful match keeps the (already-open) pipeline healthy, so this
             // is a no-op flip; call it for consistency with the health model.
-            syncReaderHealth()
-        }
+            }
     }
 
     fileprivate func deviceDidRemove(device: IOHIDDevice) {
@@ -369,7 +303,6 @@ final class HIDRemoteMonitor {
         AppLogger.shared.write("HID DISCONNECTED")
         // The manager stays open and keeps watching for the RC003 to return, so
         // reader health is unchanged (a healthy watcher with no device present).
-        syncReaderHealth()
     }
 
     fileprivate func handleReport(reportID: UInt32, data: Data, generation: UInt64) {
@@ -389,8 +322,6 @@ final class HIDRemoteMonitor {
         let released = activeUsages.subtracting(usages)
         activeUsages = usages
 
-        // Always parse and emit the voice-key edge, even when actions are
-        // suppressed: the double-click detector needs it to restore the bridge.
         let voiceKeyUsage = RemoteVoiceFunctionMappingPolicy.remoteVoiceKeyUsage
         if pressed.contains(voiceKeyUsage), !voiceKeyIsDown {
             voiceKeyIsDown = true
@@ -401,10 +332,6 @@ final class HIDRemoteMonitor {
             voiceKeyIsDown = false
             onVoiceKeyEdge?(.up)
         }
-
-        // Bridge runtime disabled: the edge above still flows, but inject no
-        // ordinary key/mouse/system action and start no repeat.
-        guard !actionsSuppressed else { return }
 
         // Releases go first so a key let go in the same report as another
         // key's press settles before that press is seen.
@@ -547,7 +474,7 @@ final class HIDRemoteMonitor {
         gestureDeadline = nil
         guard let deadline = gestures.nextDeadline else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.actionsSuppressed else { return }
+            guard let self else { return }
             guard self.runtimePermissionsAreValid() else {
                 self.releaseForRevokedPermissions()
                 return
@@ -602,21 +529,13 @@ final class HIDRemoteMonitor {
     }
 
     /// Forced (non-report) voice-key release: stop, device removal, permission
-    /// revoke, or fail-close. Drives the shared ordering contract so the gesture is
-    /// invalidated FIRST (always), then — only if the key is currently held — a
-    /// balancing `.up` is emitted. A genuine key-up parsed from a report never comes
-    /// through here, so a real second tap still toggles.
+    /// revoke, or fail-close. A held key gets a balancing `.up` so no consumer
+    /// keeps it stuck down.
     private func forceReleaseVoiceKey() {
         _ = releaseHeldVoiceChord()
-        for effect in RemoteVoiceKeyForcedRelease.effects(keyHeld: voiceKeyIsDown) {
-            switch effect {
-            case .invalidateGesture:
-                onGestureInvalidate?()
-            case .balancingUp:
-                voiceKeyIsDown = false
-                onVoiceKeyEdge?(.up)
-            }
-        }
+        guard voiceKeyIsDown else { return }
+        voiceKeyIsDown = false
+        onVoiceKeyEdge?(.up)
     }
 
     @discardableResult

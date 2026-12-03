@@ -8,7 +8,6 @@ struct BridgeSnapshot: Equatable {
     var accessibilityGranted: Bool
     var voiceChannel: VoiceChannelState
     var voiceTestPassed: Bool
-    var bridgePaused: Bool
 }
 
 enum VoiceChannelState: Equatable {
@@ -85,7 +84,6 @@ enum SetupStep: Int, CaseIterable, Comparable {
 /// One state for the menu-bar icon and the home card.
 enum BridgeHealth: Equatable {
     case ready
-    case paused
     case attention(SetupStep)
     case broken(SetupStep)
 
@@ -93,10 +91,6 @@ enum BridgeHealth: Equatable {
         let pending = SetupStep.pending(from: snapshot)
         if let essential = pending.first(where: \.isEssential) {
             self = .broken(essential)
-            return
-        }
-        if snapshot.bridgePaused {
-            self = .paused
             return
         }
         if let next = pending.first {

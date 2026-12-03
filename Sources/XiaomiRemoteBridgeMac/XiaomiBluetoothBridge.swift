@@ -35,10 +35,6 @@ protocol XiaomiBluetoothBridgeDelegate: AnyObject {
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didDetectModelNumber modelNumber: String)
     func bluetoothBridgeDidStartVoice(_ bridge: XiaomiBluetoothBridge)
     func bluetoothBridgeDidStopVoice(_ bridge: XiaomiBluetoothBridge)
-    func bluetoothBridge(
-        _ bridge: XiaomiBluetoothBridge,
-        didObserveVoiceKey edge: RemoteEventEdge
-    )
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didDecode samples: [Int16])
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didUpdateBatteryLevel percent: Int)
 }
@@ -138,12 +134,6 @@ final class XiaomiBluetoothBridge: NSObject {
     private var microphoneOpened = false
     private var sessionID: UInt8 = 0
     private var lastStopAt: Date?
-    private var voiceControlEdgeTracker = RemoteVoiceControlEdgeTracker()
-    /// Runtime voice gate. When false (bridge runtime disabled) the BLE link and
-    /// its state observation stay live, but the remote must not open the
-    /// microphone, start/continue a stream, or push audio. Independent of the BLE
-    /// connection lifecycle.
-    private var voiceBridgingEnabled = true
 
     private let serviceUUID = CBUUID(string: ATVVProtocol.serviceUUID)
     private let transmitUUID = CBUUID(string: ATVVProtocol.transmitUUID)
@@ -187,34 +177,6 @@ final class XiaomiBluetoothBridge: NSObject {
         }
         resetSession()
         state = .stopped
-    }
-
-    /// Enables/disables the voice bridging path without touching the BLE
-    /// connection. Disabling immediately closes the microphone (if open), stops any
-    /// active stream (which notifies the delegate so the Fn latch, arbiter, and
-    /// audio output are cleaned up), and drops any partial decode state. The link
-    /// stays connected so a re-enable is instant.
-    func setVoiceBridgingEnabled(_ enabled: Bool) {
-        guard enabled != voiceBridgingEnabled else { return }
-        voiceBridgingEnabled = enabled
-        if enabled {
-            AppLogger.shared.write("ATVV VOICE_GATE enabled")
-            return
-        }
-        // A manual bridge pause can happen after ATVV reported MIC_OPEN but
-        // before the same press reports STREAM_START/STOP. Drain that press
-        // instead of resetting to idle, or its delayed STREAM_START would look
-        // like a new tap and could arm an accidental restore.
-        voiceControlEdgeTracker.cancelCurrentPress()
-        closeMicrophoneIfNeeded()
-        if streaming {
-            stopStreaming()
-        } else {
-            accumulator.reset()
-            pendingSync = nil
-            decoder.reset()
-        }
-        AppLogger.shared.write("ATVV VOICE_GATE disabled")
     }
 
     func reconnectNow() {
@@ -353,12 +315,6 @@ final class XiaomiBluetoothBridge: NSObject {
         accumulator.reset()
         pendingSync = nil
         decoder.reset()
-        voiceControlEdgeTracker.reset()
-    }
-
-    private func observeVoiceControl(active: Bool) {
-        guard let edge = voiceControlEdgeTracker.update(active: active) else { return }
-        delegate?.bluetoothBridge(self, didObserveVoiceKey: edge)
     }
 
     private func scheduleReconnect(discardCachedIdentity: Bool = false) {
@@ -483,11 +439,6 @@ final class XiaomiBluetoothBridge: NSObject {
             completeInitializationIfPossible()
         case 0x08:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
-            observeVoiceControl(active: true)
-            guard ATVVVoiceBridgeGate.allowsVoice(bridgingEnabled: voiceBridgingEnabled) else {
-                AppLogger.shared.write("ATVV MIC_OPEN ignored_bridging_disabled")
-                return
-            }
             guard ATVVSessionGate.canOpenMicrophone(
                 phase: lifecycle,
                 generation: generation,
@@ -505,11 +456,6 @@ final class XiaomiBluetoothBridge: NSObject {
             AppLogger.shared.write("ATVV MIC_OPEN request")
         case 0x04:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
-            observeVoiceControl(active: true)
-            guard ATVVVoiceBridgeGate.allowsVoice(bridgingEnabled: voiceBridgingEnabled) else {
-                AppLogger.shared.write("ATVV STREAM_START ignored_bridging_disabled")
-                return
-            }
             guard ATVVSessionGate.canOpenMicrophone(
                 phase: lifecycle,
                 generation: generation,
@@ -538,7 +484,6 @@ final class XiaomiBluetoothBridge: NSObject {
             startStreaming()
         case 0x00:
             guard lifecycle.acceptsProtocolData(generation: generation) else { return }
-            observeVoiceControl(active: false)
             AppLogger.shared.write("ATVV AUDIO_STOP reason=\(bytes.count >= 2 ? String(format: "%02x", bytes[1]) : "none")")
             stopStreaming()
         case 0x0A:
@@ -575,10 +520,6 @@ final class XiaomiBluetoothBridge: NSObject {
     }
 
     private func handleAudio(_ data: Data) {
-        guard ATVVVoiceBridgeGate.allowsVoice(bridgingEnabled: voiceBridgingEnabled) else {
-            AppLogger.shared.write("ATVV AUDIO ignored_bridging_disabled")
-            return
-        }
         guard let generation = currentGeneration(),
               ATVVSessionGate.canOpenMicrophone(
                 phase: lifecycle,

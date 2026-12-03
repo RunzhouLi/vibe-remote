@@ -45,10 +45,6 @@ struct SettingsTab: View {
                     graceRow
                     Divider().padding(.leading, 18)
                     hotKeyRow
-                    Divider().padding(.leading, 18)
-                    SwitchRow(title: "双击 🎤 暂停遥控器", isOn: settings.doubleClickToggleEnabled) {
-                        model.setDoubleClickToggleEnabled($0)
-                    }
                 }
                 .card()
 

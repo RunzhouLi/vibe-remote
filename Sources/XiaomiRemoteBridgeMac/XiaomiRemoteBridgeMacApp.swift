@@ -35,7 +35,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
     private let nextActionSeparator = NSMenuItem.separator()
     private let remoteMicItem = NSMenuItem(title: "麦克风：遥控器", action: nil, keyEquivalent: "")
     private let computerMicItem = NSMenuItem(title: "麦克风：电脑", action: nil, keyEquivalent: "")
-    private let pauseItem = NSMenuItem(title: "暂停遥控器", action: nil, keyEquivalent: "")
     private let hud = TransientHUD()
     private let updates = AppUpdateController()
     private lazy var inputToggleHotKey = GlobalHotKey { [weak self] in
@@ -119,8 +118,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         remoteMicItem.action = #selector(useRemoteMicrophone)
         computerMicItem.target = self
         computerMicItem.action = #selector(useComputerMicrophone)
-        pauseItem.target = self
-        pauseItem.action = #selector(toggleBridge)
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(batteryItem)
@@ -130,7 +127,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         menu.addItem(remoteMicItem)
         menu.addItem(computerMicItem)
         menu.addItem(.separator())
-        menu.addItem(pauseItem)
         menu.addItem(menuItem("打开 Vibe Remote…", action: #selector(showMain)))
         menu.addItem(updates.makeCheckForUpdatesMenuItem())
         menu.addItem(.separator())
@@ -196,15 +192,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .sink { [weak self] _ in self?.refreshMenuStatus() }
             .store(in: &subscriptions)
 
-        // Every pause or resume, whatever caused it, is announced: a silent
-        // pause looks exactly like a broken remote.
-        model.$bridgeEnabled
-            .removeDuplicates()
-            .dropFirst()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] enabled in self?.announceBridge(enabled: enabled) }
-            .store(in: &subscriptions)
-
         model.settings.$inputToggleHotKey
             .removeDuplicates()
             .receive(on: RunLoop.main)
@@ -252,8 +239,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         switch health {
         case .ready:
             nextActionItem.title = ""
-        case .paused:
-            nextActionItem.title = "恢复遥控器"
         case .attention(let step), .broken(let step):
             nextActionItem.title = "\(step.problemTitle(voiceChannel: snapshot.voiceChannel)) · " +
                 step.fixTitle(voiceChannel: snapshot.voiceChannel)
@@ -266,7 +251,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         remoteMicItem.state = model.systemInputIsVoice ? .on : .off
         computerMicItem.state = model.systemInputIsVoice ? .off : .on
         refreshBatteryItem()
-        pauseItem.title = model.bridgeEnabled ? "暂停遥控器" : "恢复遥控器"
         setIcon(health)
     }
 
@@ -276,7 +260,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         let (symbol, color): (String, Color?) = {
             switch health {
             case .ready: return (model.isStreaming ? "mic.fill" : Self.appGlyph, nil)
-            case .paused: return ("pause.circle", Palette.paused)
             case .attention: return ("exclamationmark.circle.fill", Palette.attention)
             case .broken: return ("xmark.circle.fill", Palette.broken)
             }
@@ -330,26 +313,11 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         switch BridgeHealth(model.snapshot) {
         case .ready:
             break
-        case .paused:
-            model.setBridgeEnabled(true, source: "menu")
         case .attention(.tryIt):
             showSetup()
         case .attention(let step), .broken(let step):
             model.fix(step)
         }
-    }
-
-    private func announceBridge(enabled: Bool) {
-        guard !enabled else {
-            model.play(.success)
-            hud.show("遥控器已恢复", seconds: 1.5)
-            return
-        }
-        model.play(.error)
-        hud.show(
-            model.settings.doubleClickToggleEnabled ? "遥控器已暂停 · 再按两下恢复" : "遥控器已暂停",
-            seconds: 2.5
-        )
     }
 
     @objc private func useRemoteMicrophone() {
@@ -368,10 +336,6 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
         }
         model.play(.ready)
         hud.show(model.systemInputIsVoice ? "麦克风：遥控器" : "麦克风：电脑（\(name)）")
-    }
-
-    @objc private func toggleBridge() {
-        model.toggleBridgeEnabled(source: "menu")
     }
 
     @objc private func showMain() {

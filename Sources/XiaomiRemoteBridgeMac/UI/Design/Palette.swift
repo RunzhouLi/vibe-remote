@@ -29,7 +29,6 @@ enum Palette {
     static let ok = adaptive(light: 0x6F9A74, dark: 0x7AA37F)
     static let attention = adaptive(light: 0xCDA65E, dark: 0xC9A468)
     static let broken = adaptive(light: 0xB05D50, dark: 0xBF6A5E)
-    static let paused = adaptive(light: 0xA8AAAD, dark: 0x7D8085)
 
     private static func adaptive(light: Int, dark: Int) -> Color {
         Color(dynamic(light: light, dark: dark))
