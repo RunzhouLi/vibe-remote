@@ -861,7 +861,8 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             lastFocusNote = note
             AppLogger.shared.write("VOICE FOCUS \(note)")
         }
-        return holdsFn ? .hardwareFn : binding
+        if holdsFn { return .hardwareFn }
+        return talk.heldChord.map(ButtonBinding.shortcut) ?? binding
     }
 
     private func syncFocusWatcher() {

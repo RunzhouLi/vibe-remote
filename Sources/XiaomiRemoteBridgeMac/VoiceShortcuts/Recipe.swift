@@ -525,17 +525,29 @@ struct FocusTalk: Equatable {
     let match: ElementMatch
     /// Whether Fn is the side where focus is inside `match`.
     let whenInside: Bool
+    /// The other side when it is one chord. The voice key then holds it while
+    /// held, like a shortcut binding: push-to-talk chords such as Claude's ⌘D
+    /// stop as soon as they are let go, so a tap would end dictation at once.
+    let heldChord: KeyChord?
 
     init?(_ steps: [RecipeStep]) {
         guard steps.count == 1, case let .ifExists(match, then, other) = steps[0], match.focused == true else { return nil }
+        let rest: [RecipeStep]
         if then == [.pressToTalk], !Recipe.mentionsTalk(other) {
             whenInside = true
+            rest = other
         } else if other == [.pressToTalk], !Recipe.mentionsTalk(then) {
             whenInside = false
+            rest = then
         } else {
             return nil
         }
         self.match = match
+        guard rest.count == 1, case let .keys(chord) = rest[0] else {
+            heldChord = nil
+            return
+        }
+        heldChord = chord
     }
 
     /// `chain` is the focused element and its ancestors, all marked focused.
