@@ -2021,13 +2021,21 @@ do {
     let flipped = FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","descriptionContains":["主对话"],"focused":true},"then":[{"type":"keys","chord":"cmd+d"}],"else":[{"type":"pressToTalk"}]}]"#))
     check(
         talkSteps.count == 1 && (try? JSONDecoder().decode([RecipeStep].self, from: JSONEncoder().encode(talkSteps))) == talkSteps &&
-            talk?.holdsFn(focusChain: sideChain) == true && talk?.holdsFn(focusChain: mainChain) == false &&
-            talk?.holdsFn(focusChain: []) == false &&
-            flipped?.holdsFn(focusChain: sideChain) == true && flipped?.holdsFn(focusChain: mainChain) == false &&
-            talk?.heldChord == KeyNames.chord("cmd+d") && flipped?.heldChord == KeyNames.chord("cmd+d") &&
-            FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","focused":true},"then":[{"type":"pressToTalk"}],"else":[{"type":"keys","chord":"cmd+d"},{"type":"keys","chord":"esc"}]}]"#))?.heldChord == nil &&
+            talk?.side(focusChain: sideChain) == .fn && talk?.side(focusChain: mainChain) == KeyNames.chord("cmd+d").map(FocusTalk.Side.chord) &&
+            talk?.side(focusChain: []) == KeyNames.chord("cmd+d").map(FocusTalk.Side.chord) &&
+            flipped?.side(focusChain: sideChain) == .fn && flipped?.side(focusChain: mainChain) == KeyNames.chord("cmd+d").map(FocusTalk.Side.chord) &&
+            FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","focused":true},"then":[{"type":"pressToTalk"}],"else":[{"type":"keys","chord":"cmd+d"},{"type":"keys","chord":"esc"}]}]"#))?.outside == .steps &&
             Recipe.problems(in: talkSteps, shipped: false).isEmpty,
         "recipes: a voice-key focus test maps hardware Fn on its pressToTalk side, and holds a lone chord on the other"
+    )
+    // Two dictation tools that each listen for their own chord: no Fn at all.
+    let twoChords = FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","descriptionContains":["侧边"],"focused":true},"then":[{"type":"keys","chord":"ctrl+opt+space"}],"else":[{"type":"keys","chord":"cmd+d"}]}]"#))
+    check(
+        twoChords?.side(focusChain: sideChain) == KeyNames.chord("ctrl+opt+space").map(FocusTalk.Side.chord) &&
+            twoChords?.side(focusChain: mainChain) == KeyNames.chord("cmd+d").map(FocusTalk.Side.chord) &&
+            FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","focused":true},"then":[{"type":"keys","chord":"cmd+d"}],"else":[{"type":"keys","chord":"a"},{"type":"keys","chord":"b"}]}]"#)) == nil &&
+            FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup"},"then":[{"type":"keys","chord":"cmd+d"}],"else":[{"type":"keys","chord":"a"}]}]"#)) == nil,
+        "recipes: a focus test with a lone chord on both sides holds whichever chord focus picks, and plain steps stay an ordinary recipe"
     )
     check(
         problems(#"[{"type":"pressToTalk"}]"#).contains { $0.contains("pressToTalk 只能") } &&

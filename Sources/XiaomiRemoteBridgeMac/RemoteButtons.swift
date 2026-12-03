@@ -456,8 +456,9 @@ enum VoiceContinuation {
         case resumed
         /// The held chord was let go without a fresh press.
         case ended
-        /// Whole seconds left before the firmware cuts the hold.
-        case countdown(Int)
+        /// Whole seconds left before the firmware cuts the hold, and whether a
+        /// fresh press continues the same dictation.
+        case countdown(Int, continues: Bool)
         /// The firmware cut a hardware-Fn hold, which has no chord to carry
         /// over: the user has to press again.
         case cut
