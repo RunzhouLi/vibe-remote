@@ -61,8 +61,6 @@ final class AppSettings: ObservableObject {
         static let fallbackInputUID = "fallbackInputUID"
         static let inputToggleHotKey = "inputToggleHotKey"
         static let peripheralIdentifier = "peripheralIdentifier"
-        // A new key: the old default-on value must not carry over.
-        static let doubleClickToggleEnabled = "doubleClickPauseEnabled"
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let voiceTestPassed = "voiceTestPassed"
@@ -87,16 +85,6 @@ final class AppSettings: ObservableObject {
 
     @Published var selectedAudioDeviceUID: String {
         didSet { defaults.set(selectedAudioDeviceUID, forKey: Keys.selectedAudioDeviceUID) }
-    }
-
-    /// Whether the RC003 voice-key double-click pauses/resumes the bridge. Off
-    /// by default: an accidental double press silently paused the remote.
-    /// This only governs gesture recognition. The runtime
-    /// enabled/disabled state itself is intentionally NOT persisted (the app
-    /// always starts enabled), and the explicit Settings/menu button works even
-    /// when this is off.
-    @Published var doubleClickToggleEnabled: Bool {
-        didSet { defaults.set(doubleClickToggleEnabled, forKey: Keys.doubleClickToggleEnabled) }
     }
 
     /// Desired login-item state. On by default so the bridge is available after
@@ -179,7 +167,6 @@ final class AppSettings: ObservableObject {
             ? 10.0
             : defaults.double(forKey: Keys.gainDB)
         selectedAudioDeviceUID = defaults.string(forKey: Keys.selectedAudioDeviceUID) ?? ""
-        doubleClickToggleEnabled = defaults.bool(forKey: Keys.doubleClickToggleEnabled)
         launchAtLoginEnabled = defaults.object(forKey: Keys.launchAtLoginEnabled) == nil
             ? true
             : defaults.bool(forKey: Keys.launchAtLoginEnabled)

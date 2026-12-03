@@ -39,11 +39,6 @@ struct HomeView: View {
         switch BridgeHealth(model.snapshot) {
         case .ready:
             StatusCard(glyph: "checkmark", color: Palette.ok, title: "可以用了")
-        case .paused:
-            StatusCard(glyph: "pause.fill", color: Palette.paused, title: "遥控器已暂停") {
-                Button("恢复遥控器") { model.setBridgeEnabled(true, source: "home") }
-                    .buttonStyle(PrimaryButtonStyle())
-            }
         case .attention(let step):
             problemCard(step, color: Palette.attention, glyph: "exclamationmark")
         case .broken(let step):

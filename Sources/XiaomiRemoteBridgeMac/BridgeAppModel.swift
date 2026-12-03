@@ -25,11 +25,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// the RC003 voice path is idle.
     @Published private(set) var audioPathSnapshot = AudioPathSnapshot.empty
     @Published private(set) var voiceShortcutStatus = "正在准备遥控器 Fn 硬件映射"
-    /// Runtime bridge on/off state. Defaults to enabled on every launch and is
-    /// intentionally NOT persisted, so a forgotten "off" can never look like a
-    /// broken device after a restart.
-    @Published private(set) var bridgeEnabled = true
-    @Published private(set) var bridgeRuntimeStatus = "桥接已启用"
     @Published private(set) var detectedXiaomiModelNumber: String?
 
     private let audioPathDiagnostics = AudioPathDiagnostics()
@@ -37,7 +32,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// The diagnostics are intentionally scoped to a live RC003 voice stream.
     private var remoteAudioDiagnosticsSession: AudioPathDiagnostics.Session?
     private let voiceFunctionMapper = RemoteVoiceFunctionMapper()
-    private let remoteVoiceKeyMonitor = RemoteVoiceKeyMonitor()
     private var voiceFunctionKeyLatch = VoiceFunctionKeyLatch()
     /// Bundle ID of the frontmost app, fed only by NSWorkspace activation. It is
     /// the single app input to binding resolution.
@@ -62,12 +56,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     private var fnMappingRetry: DispatchWorkItem?
     private var fnMappingRetryDelay: TimeInterval = 0.5
     private var remoteVoiceKeyIsDown = false
-    /// Recognises the RC003 voice-key double-click from independent HID and ATVV
-    /// sources. Neither source delays or consumes the hold-to-talk path.
-    private var toggleCoordinator = RemoteBridgeToggleCoordinator()
-    /// True when the last disable could not restore the F5→Fn system mapping, so
-    /// the bridge stays in a failed-disabled state with a visible warning.
-    private var mappingRestoreFailed = false
     private lazy var bluetoothBridge = XiaomiBluetoothBridge(settings: settings, delegate: self)
     private lazy var hidMonitor: HIDRemoteMonitor = {
         let monitor = HIDRemoteMonitor()
@@ -78,24 +66,8 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             // which must not happen from inside its own start().
             DispatchQueue.main.async { self?.refreshPermissionGrants() }
         }
-        // While this monitor reads the RC003 device it supplies the microphone-key
-        // edge (the standalone observer stays off to avoid double-opening /
-        // contending with its seize).
         monitor.onVoiceKeyEdge = { [weak self] edge in
             self?.handleRemoteVoiceKeyEdge(edge)
-        }
-        // A forced balancing `.up` or an adopted-device generation change from this
-        // reader must drop only the in-flight double-click, synchronously and BEFORE
-        // the balancing `.up` arrives — so a synthetic `.up` cannot falsely toggle
-        // the bridge.
-        monitor.onGestureInvalidate = { [weak self] in
-            self?.handleReaderLifecycleInvalidation()
-        }
-        // Re-select the single F5 reader whenever the HID monitor actually starts
-        // or stops reading (open success, permission revocation, teardown), so the
-        // choice tracks real reader health at runtime.
-        monitor.onReaderHealthChange = { [weak self] in
-            self?.updateRemoteVoiceKeyObservation()
         }
         monitor.canAdoptDevice = { [weak self] in
             self?.prepareVoiceMappingForHIDAdoption() ?? false
@@ -145,8 +117,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
                 selectedDeviceName: audioDevices.first { $0.uid == settings.selectedAudioDeviceUID }?.name,
                 deviceNames: audioDevices.map(\.name)
             ),
-            voiceTestPassed: settings.voiceTestPassed,
-            bridgePaused: !bridgeEnabled
+            voiceTestPassed: settings.voiceTestPassed
         )
     }
 
@@ -220,7 +191,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         guard !started else { return }
         started = true
         refreshAudioDevices()
-        configureRemoteVoiceKeyMonitor()
         applyAudioSettings()
         hidStatus = "等待识别遥控器型号"
         voiceShortcutStatus = "等待识别遥控器型号"
@@ -251,10 +221,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
 
     func stop() {
         guard started else { return }
-        // Drop any in-flight double-click so a late edge cannot complete an old
-        // toggle across teardown.
-        toggleCoordinator.reset()
-        remoteVoiceKeyMonitor.stop()
         bluetoothBridge.stop()
         updateVoiceFunctionKeyState(streaming: false)
         hidMonitor.stop()
@@ -357,184 +323,22 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         return audioInputDevices.first { $0.uid == uid }?.name
     }
 
-    // MARK: Standalone RC003 voice-key reader
-
-    private func configureRemoteVoiceKeyMonitor() {
-        remoteVoiceKeyMonitor.onVoiceKeyEdge = { [weak self] edge in
-            self?.handleRemoteVoiceKeyEdge(edge)
-        }
-        // Same forced-release/generation-change contract as the HID reader: reset
-        // only the toggle detector, synchronously and before the balancing `.up`.
-        remoteVoiceKeyMonitor.onGestureInvalidate = { [weak self] in
-            self?.handleReaderLifecycleInvalidation()
-        }
-        // Re-select the reader whenever the standalone observer's health flips
-        // from a source the coordinator did not drive: a match open-failure, a
-        // device removal that clears an unreadable block, or a runtime Input
-        // Monitoring revoke/restore.
-        remoteVoiceKeyMonitor.onReaderHealthChange = { [weak self] in
-            self?.updateRemoteVoiceKeyObservation()
-        }
-    }
-
-    /// Selects the single RC003 microphone-key (F5) reader for the double-click
-    /// from the HID monitor's *actual* reading state. When `hidMonitor` is
-    /// reading it supplies the edge and the standalone observer stays off (no
-    /// double-open, no seize contention); otherwise the standalone non-seize
-    /// observer is the fallback. It only reads HID health and starts/stops the
-    /// standalone reader, so it does not recurse unboundedly.
-    private func updateRemoteVoiceKeyObservation() {
-        // A reader re-selection or health flip can drop edges mid-gesture, so clear
-        // any in-flight double-click here: a stale edge (reader unhealthy, device
-        // generation change, permission loss) must never complete an old toggle.
-        toggleCoordinator.reset()
-        let hidReading = hidMonitor.isReadingRemoteKeys
-        let target = RemoteSourceReaderPolicy.targetReader(
-            doubleClickEnabled: settings.doubleClickToggleEnabled,
-            hidMonitorReading: hidReading
-        )
-        switch target {
-        case .none, .hidMonitor:
-            // Toggle off, or the HID monitor already owns the device: the
-            // standalone observer must be off so exactly one reader is live.
-            remoteVoiceKeyMonitor.stop()
-        case .standalone:
-            // Start only when not already observing. A match-failure or
-            // permission-revoke unhealthy state keeps the observer *observing*, so
-            // this guard cannot restart it in a loop; the observer self-heals
-            // (device removal / permission reopen) and re-notifies.
-            if !remoteVoiceKeyMonitor.isObserving {
-                _ = remoteVoiceKeyMonitor.start()
-            }
-        }
-        // Refresh the disabled-bridge suppression hint: whether ordinary keys are
-        // fully suppressed depends on the reader's exclusive (seize) state, which
-        // this re-selection may have changed.
-        updateBridgeRuntimeStatus()
-    }
-
-    // MARK: RC003 voice-key double-click bridge toggle
-
-    /// The single sink for the RC003 voice-key (F5) edge from whichever reader is
-    /// active. It feeds the double-click detector, which only *observes* the
-    /// edge, so hold-to-talk voice startup keeps its original latency.
     private func handleRemoteVoiceKeyEdge(_ edge: RemoteEventEdge) {
         remoteVoiceKeyIsDown = edge == .down
-        handleBridgeToggleEdge(edge, source: .hid)
         if edge == .up { reconcileVoiceBinding() }
-    }
-
-    private func handleBridgeToggleEdge(
-        _ edge: RemoteEventEdge,
-        source: RemoteBridgeToggleSource
-    ) {
-        guard settings.doubleClickToggleEnabled else { return }
-        AppLogger.shared.write("VOICE GESTURE edge=\(edge) source=\(source.rawValue)")
-        if toggleCoordinator.handle(edge, source: source, nowMs: Self.monotonicMillis()) {
-            AppLogger.shared.write("VOICE GESTURE double_click source=\(source.rawValue)")
-            setBridgeEnabled(!bridgeEnabled, source: "double_click")
-        }
-    }
-
-    /// Invoked synchronously by either reader on a forced balancing `.up` or an
-    /// adopted-device generation change (successful match / removal), AFTER the
-    /// reader has updated its `activeDevice` / seize state. It (1) resets ONLY the
-    /// toggle detector — kept first so a synthetic `.up` that follows cannot toggle —
-    /// and (2) refreshes `bridgeRuntimeStatus`, whose disabled-state native-key
-    /// warning depends on the reader's exclusive/monitored mode. That mode can flip
-    /// on reconnect WITHOUT a reader-health flip (so `updateRemoteVoiceKeyObservation`
-    /// is not called), which would otherwise leave a disabled bridge showing a stale
-    /// status that falsely omits the warning. It only reads reader state and sets a
-    /// status string — it never restarts or re-selects a reader, so it cannot recurse.
-    private func handleReaderLifecycleInvalidation() {
-        toggleCoordinator.reset()
-        updateBridgeRuntimeStatus()
-    }
-
-    func setDoubleClickToggleEnabled(_ enabled: Bool) {
-        settings.doubleClickToggleEnabled = enabled
-        toggleCoordinator.reset()
-        // The reader may now be needed (or no longer needed) purely for gestures.
-        updateRemoteVoiceKeyObservation()
-    }
-
-    /// Explicit toggle used by the Settings button and the menu bar — a
-    /// double-click-free recovery path.
-    func toggleBridgeEnabled(source: String) {
-        setBridgeEnabled(!bridgeEnabled, source: source)
-    }
-
-    func setBridgeEnabled(_ enabled: Bool, source: String) {
-        guard enabled != bridgeEnabled else { return }
-        bridgeEnabled = enabled
-        toggleCoordinator.reset()
-        applyBridgeRuntimeState(source: source)
-    }
-
-    /// Reconciles every subsystem to the current runtime state. Disabling gates
-    /// voice, suppresses HID actions, cleans up any in-flight voice/latch/audio
-    /// state, and restores the F5 system mapping; enabling reverses this and
-    /// re-applies the F5→Fn mapping only when the health gate (device present) is met.
-    private func applyBridgeRuntimeState(source: String) {
-        if bridgeEnabled {
-            mappingRestoreFailed = false
-            hidMonitor.setActionsSuppressed(false)
-            bluetoothBridge.setVoiceBridgingEnabled(true)
-            // Re-apply F5→Fn only if the health gate is satisfied; apply() matches
-            // no service (and stays "waiting") when the device is absent.
-            applyVoiceFunctionMapping()
-        } else {
-            hidMonitor.setActionsSuppressed(true)
-            // Stops any active stream and closes the mic; the delegate stop path
-            // clears isStreaming, releases the Fn latch, and flushes the output.
-            bluetoothBridge.setVoiceBridgingEnabled(false)
-            // Explicitly release the hardware Fn latch and restore F5's system
-            // mapping so the remote no longer injects Fn/Globe while disabled.
-            updateVoiceFunctionKeyState(streaming: false)
-            mappingRestoreFailed = !voiceFunctionMapper.restore()
-            // Flush any residual PCM already queued on the output.
-            resetRemoteAudioDiagnostics()
-        }
-        updateBridgeRuntimeStatus()
-        AppLogger.shared.write(
-            "BRIDGE RUNTIME enabled=\(bridgeEnabled) source=\(source) " +
-                "restore_ok=\(!mappingRestoreFailed)"
-        )
-    }
-
-    private func updateBridgeRuntimeStatus() {
-        let value = BridgeRuntimeStatusText.text(
-            enabled: bridgeEnabled,
-            mappingRestoreFailed: mappingRestoreFailed,
-            exclusivelyReading: hidMonitor.isExclusivelyReading
-        )
-        if bridgeRuntimeStatus != value { bridgeRuntimeStatus = value }
-    }
-
-    private static func monotonicMillis() -> UInt64 {
-        DispatchTime.now().uptimeNanoseconds / 1_000_000
     }
 
     func applyHIDSettings() {
         guard let modelNumber = detectedXiaomiModelNumber,
               XiaomiRemoteVariant.detected(fromModelNumber: modelNumber) != nil
         else {
-            remoteVoiceKeyMonitor.stop()
             hidMonitor.stop()
             hidStatus = "等待识别遥控器型号"
             return
         }
         requestNextHIDPermissionIfNeeded()
-        // Release the standalone observer first so it never holds the RC003
-        // device while HIDRemoteMonitor (re)opens and may seize it. The observer
-        // is then restarted only if the HID monitor is not reading.
-        remoteVoiceKeyMonitor.stop()
         hidMonitor.start()
-        // A restart re-opens the monitor with actions un-gated; re-assert the
-        // current runtime gate so a disabled bridge keeps suppressing injection.
-        hidMonitor.setActionsSuppressed(!bridgeEnabled)
         hidStatus = hidMonitor.status
-        updateRemoteVoiceKeyObservation()
     }
 
     private func requestNextHIDPermissionIfNeeded() {
@@ -609,14 +413,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             ("电量", batteryLevel.map { "\($0)%" } ?? "未知"),
             ("按键", hidStatus),
             ("语音键", voiceShortcutStatus),
-            ("遥控器", bridgeRuntimeStatus),
             ("输入监控", inputMonitoringGranted ? "已授权" : "未授权"),
             ("辅助功能", accessibilityGranted ? "已授权" : "未授权"),
             ("声音通道", voiceChannel),
             ("电脑麦克风是遥控器", systemInputIsVoice ? "是" : "否"),
             ("设置：遥控器作为电脑麦克风", settings.voiceDeviceIsSystemInput ? "开" : "关"),
             ("设置：遥控器麦克风音量", "\(Int(settings.gainDB)) dB"),
-            ("设置：双击暂停", settings.doubleClickToggleEnabled ? "开" : "关"),
             ("设置：说满 1 分钟后等待", "\(Int(settings.voiceContinuationGrace)) 秒"),
             ("登录启动", launchAtLoginManager.statusText),
             ("最近一次说话", audioPathSnapshot.decodedStatusText),
@@ -655,9 +457,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             // Keep the model reported during this connection's service discovery.
         } else {
             batteryLevel = nil
-            toggleCoordinator.reset()
             detectedXiaomiModelNumber = nil
-            remoteVoiceKeyMonitor.stop()
             hidMonitor.stop()
             updateVoiceFunctionKeyState(streaming: false)
             resetFnMappingRetry()
@@ -715,14 +515,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         reconcileVoiceBinding()
     }
 
-    func bluetoothBridge(
-        _ bridge: XiaomiBluetoothBridge,
-        didObserveVoiceKey edge: RemoteEventEdge
-    ) {
-        // ATVV is gesture fallback only.
-        handleBridgeToggleEdge(edge, source: .atvv)
-    }
-
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didDecode samples: [Int16]) {
         guard let session = remoteAudioDiagnosticsSession else { return }
         audioPathDiagnostics.recordDecoded(samples: samples, for: session)
@@ -758,11 +550,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
 
     @discardableResult
     private func applyVoiceFunctionMapping() -> Bool {
-        // While the bridge is disabled the F5 key must stay native (its system
-        // mapping was restored on disable); do not re-map it even if the device
-        // (re)connects. Re-enabling re-applies the mapping through this same path.
-        guard bridgeEnabled,
-              let modelNumber = detectedXiaomiModelNumber,
+        guard let modelNumber = detectedXiaomiModelNumber,
               XiaomiRemoteVariant.detected(fromModelNumber: modelNumber) != nil
         else { return true }
         let binding = desiredVoiceBinding
@@ -823,7 +611,6 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// been removed and read back successfully. Any ambiguity falls back to the
     /// proven hardware-Fn mode before ordinary HID reports can be consumed.
     private func prepareVoiceMappingForHIDAdoption() -> Bool {
-        guard bridgeEnabled else { return true }
         guard case .hardwareFn = appliedVoiceBinding else {
             guard voiceFunctionMapper.prepareForCustom(requirePresentTarget: true) else {
                 return fallBackToHardwareFn(reason: "device_adoption_audit_failed")
