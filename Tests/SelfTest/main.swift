@@ -2426,6 +2426,18 @@ do {
     try? FileManager.default.createDirectory(at: claudeProject, withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: claudeBin.path, contents: Data(), attributes: [.posixPermissions: 0o755])
     let projects = claudeHome.appendingPathComponent(".claude/projects")
+    // nvm: the newest Node wins even though "v9" sorts after "v22" as text.
+    let nvmHome = claudeHome.appendingPathComponent("nvm")
+    ["v9.0.0", "v22.18.0", "v20.1.0"].forEach { version in
+        let bin = nvmHome.appendingPathComponent(".nvm/versions/node/\(version)/bin")
+        try? FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: bin.appendingPathComponent("claude").path, contents: Data(), attributes: [.posixPermissions: 0o755])
+    }
+    let nvmClaude = ModelProvider.claudeCode(home: nvmHome, shell: nil)
+    // A shell whose startup files print noise before the answer.
+    let fakeShell = claudeHome.appendingPathComponent("fake-shell")
+    FileManager.default.createFile(atPath: fakeShell.path, contents: Data("#!/bin/sh\necho 'welcome back'\necho '\(claudeBin.path)'\n".utf8), attributes: [.posixPermissions: 0o755])
+    let shellClaude = ModelProvider.claudeCode(home: claudeHome.appendingPathComponent("none"), shell: fakeShell.path)
     // The conversation lives only inside the closure, so its deinit runs before the check.
     let lifecycle = { () -> (fresh: Bool, found: Bool, transcript: URL) in
         let conversation = ClaudeConversation(projects: projects)
@@ -2439,13 +2451,15 @@ do {
     claudeSession.recordAnswer(ToolCall(id: "c1", function: .init(name: "save_recipe", arguments: "{}")), recipe: nil)
     claudeSession.recordFeedback(results: "第 1 步找不到", said: "点模型菜单", at: t0)
     check(
-        ModelProvider.claudeCode(home: claudeHome) == claudeBin &&
+        ModelProvider.claudeCode(home: claudeHome, shell: nil) == claudeBin &&
+            nvmClaude == claudeHome.appendingPathComponent("nvm/.nvm/versions/node/v22.18.0/bin/claude") &&
+            shellClaude == claudeBin && ModelProvider.claudeCode(home: claudeHome.appendingPathComponent("none"), shell: nil) == nil &&
             firstPrompt.hasPrefix("目标应用：Example") &&
             claudeSession.claudePrompt == "上一次调用的结果：\n第 1 步找不到\n\n点模型菜单" &&
             ModelProvider.claudeModels.allSatisfy { $0.id.hasPrefix(ModelProvider.claudeModelPrefix) } &&
             ShortcutSession.claudeSystemPrompt.hasPrefix(ShortcutSession.systemPrompt) && ShortcutSession.claudeSystemPrompt.contains(ModelProvider.claudeReplyKey) &&
             lifecycle.fresh && lifecycle.found && !FileManager.default.fileExists(atPath: lifecycle.transcript.path),
-        "recipes: Claude Code is found in its install folders, is sent only the turns after its last answer, and its transcript goes with the session"
+        "recipes: Claude Code is found in its install folders, nvm's newest Node or the login shell, is sent only the turns after its last answer, and its transcript goes with the session"
     )
     try? FileManager.default.removeItem(at: claudeHome)
 

@@ -56,7 +56,7 @@ final class ShortcutComposer: ObservableObject {
     var hasSession: Bool { session != nil }
 
     func connect() async {
-        claude = ModelProvider.claudeCode()
+        claude = await Self.offMain { ModelProvider.claudeCode() }
         endpoint = settings.shortcutEndpoint.isEmpty
             ? ModelProvider.magpie()
             : ModelEndpoint(base: settings.shortcutEndpoint, apiKey: ShortcutKeychain.read(account: settings.shortcutEndpoint))

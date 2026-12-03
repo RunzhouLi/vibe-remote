@@ -40,7 +40,7 @@
 
 **Claude Code**
 
-- 用户必然装了 Claude Code，Magpie 则不一定，所以它是默认来源。GUI 应用拿不到 shell 的 PATH，按安装器的常见位置查找 `claude`：`~/.local/bin`、`~/.claude/local`、`~/.npm-global/bin`、`~/.bun/bin`、`/opt/homebrew/bin`、`/usr/local/bin`。
+- 用户必然装了 Claude Code，Magpie 则不一定，所以它是默认来源。GUI 应用拿不到 shell 的 PATH，依次查找 `claude`：先看安装器的常见位置（`~/.local/bin`、`~/.claude/local`、`~/.npm-global/bin`、`~/.bun/bin`、`~/.volta/bin`、`/opt/homebrew/bin`、`/usr/local/bin`）；再看 nvm 里版本最新的 Node（`~/.nvm/versions/node/*/bin`，按数字比较版本）；最后让用户的登录交互 shell 执行 `command -v claude`，因为 nvm 和多数 PATH 修改写在 `.zshrc` 里。shell 查找最多等 5 秒，在主线程外执行，只取输出的最后一行，避免启动脚本的打印干扰。
 - 模型列表固定为 `sonnet`、`opus`、`haiku` 三个别名，由 CLI 解析成各系列的最新版本。和其他来源的模型合在同一个选择器里。
 - 每轮调用 `claude -p --safe-mode --tools "" --system-prompt … --output-format json --json-schema <save_recipe 的参数>`，取结果里的 `structured_output` 当作工具调用的参数。`--safe-mode` 不加载用户的 CLAUDE.md、hooks、插件和 MCP，界面快照不会流进这些扩展。
 - 多轮用 `--session-id` 开始、`--resume` 续接，每轮只把上次回答之后的新内容（检查结果和用户反馈）经 stdin 发过去。实测这样第二轮能命中第一轮的快照前缀缓存；把历史拼进一条 prompt 重发则完全不命中，因为缓存按内容块前缀匹配。
