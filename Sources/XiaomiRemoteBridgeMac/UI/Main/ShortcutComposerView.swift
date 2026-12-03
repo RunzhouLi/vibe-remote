@@ -1,4 +1,5 @@
 import AppKit
+import AskSurface
 import Security
 import SwiftUI
 
@@ -33,6 +34,8 @@ final class ShortcutComposer: ObservableObject {
     /// The UI summary waiting for the user's consent before the first send.
     @Published private(set) var pendingConsent: [AXNode]?
     @Published private(set) var expiryNote = ""
+    /// The model's `ask_user` options, waiting for the user to pick one.
+    @Published private(set) var ask: [(label: String, match: ElementMatch)]?
 
     private var endpoint: ModelEndpoint?
     private var session: ShortcutSession?
@@ -97,6 +100,8 @@ final class ShortcutComposer: ObservableObject {
             await start(said: said, nodes: nodes)
             return
         }
+        // A panel left open is answered by `latestReport`'s default: the user spoke instead.
+        ask = nil
         entries.append(.said(said))
         draft = ""
         session.recordFeedback(results: latestReport, said: said, at: Date())
@@ -151,6 +156,38 @@ final class ShortcutComposer: ObservableObject {
 
     func cancel() {
         session = nil
+        ask = nil
+    }
+
+    /// Outlines what option `match` finds on screen now; returns how many it finds.
+    func highlight(_ match: ElementMatch) async -> Int {
+        let found = await Self.offMain { AXTree.locate(app: self.app, match: match) }
+        ElementHighlight.show(found.frames, seconds: 1.5)
+        return found.hits
+    }
+
+    func pick(_ index: Int) async {
+        guard let ask, let session, ask.indices.contains(index) else { return }
+        self.ask = nil
+        let option = ask[index]
+        let hits = await Self.offMain { AXTree.locate(app: self.app, match: option.match).hits }
+        AppLogger.shared.write("ASK picked")
+        entries.append(.said(option.label))
+        session.recordFeedback(results: ShortcutSession.pickResult(label: option.label, match: option.match, hits: hits), said: "请按用户的选择继续。", at: Date())
+        await generate(retry: true)
+    }
+
+    /// "None of these": no model call; the user's next words follow the answer.
+    func declineAsk() {
+        guard ask != nil else { return }
+        ask = nil
+        AppLogger.shared.write("ASK none")
+        entries.append(.said("都不是"))
+        latestReport = ShortcutSession.noneResult
+    }
+
+    func dismissAsk() {
+        ask = nil
     }
 
     /// Called every few seconds while the window is open.
@@ -161,6 +198,7 @@ final class ShortcutComposer: ObservableObject {
         }
         if session.isExpired(at: now) {
             self.session = nil
+            ask = nil
             draft = session.request
             entries = [.note("调试会话已过期并清除，需求原文还在输入框里，可以重新开始")]
             latest = nil
@@ -194,11 +232,11 @@ final class ShortcutComposer: ObservableObject {
             AppLogger.shared.write("SHORTCUT \(app) model=\(model) \(outcome) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
         }
         do {
-            let reply = try await ModelProvider.callTool(
+            let reply = try await ModelProvider.complete(
                 endpoint,
                 model: model,
                 messages: session.messages,
-                tool: ShortcutSession.tool
+                tools: session.tools
             )
             let call: ToolCall
             switch reply {
@@ -209,6 +247,11 @@ final class ShortcutComposer: ObservableObject {
                 return
             case let .call(found):
                 call = found
+            }
+            if call.function.name == ShortcutSession.askToolName {
+                log("result=ask")
+                await askUser(call, session: session, retry: retry)
+                return
             }
             let parsed = Recipe.parse(
                 arguments: Data(call.function.arguments.utf8),
@@ -239,6 +282,38 @@ final class ShortcutComposer: ObservableObject {
             log("result=error")
             entries.append(.note(error.localizedDescription))
         }
+    }
+
+    /// Shows the model's panel once A2UI accepts its shape and every option names
+    /// one element of the snapshot; otherwise asks the model to fix it, once.
+    private func askUser(_ call: ToolCall, session: ShortcutSession, retry: Bool) async {
+        session.recordAnswer(call, recipe: nil)
+        let parsed = AskSurface.parse(arguments: Data(call.function.arguments.utf8))
+        let options = parsed.panel?.options.map { option in
+            (label: option.label, match: ElementMatch(role: option.role, identifier: option.identifier, titleContains: option.titleContains))
+        } ?? []
+        let problems = parsed.panel == nil ? parsed.problems : ShortcutSession.askProblems(options: options, against: session.snapshot)
+        let offered = session.offersAsk
+        session.recordAsk(valid: problems.isEmpty)
+        if offered, !session.offersAsk { AppLogger.shared.write("ASK disabled") }
+        guard problems.isEmpty else {
+            AppLogger.shared.write("ASK invalid problems=\(problems.count)")
+            let report = "面板无效：\n" + problems.map { "- \($0)" }.joined(separator: "\n")
+            guard retry else {
+                // The question is still worth asking: shown as text, it is answered by voice.
+                latestReport = report + "\n面板没有显示，问题已作为文字给用户看。"
+                entries.append(parsed.question.map(Entry.reply) ?? .note("模型想让你选一个元素，但面板写错了。直接说明要操作哪个元素吧"))
+                return
+            }
+            let next = session.offersAsk ? "请修正面板，或直接调用 save_recipe。" : "ask_user 已停用。请直接调用 save_recipe，或用文字提问。"
+            session.recordFeedback(results: report, said: next, at: Date())
+            await generate(retry: false)
+            return
+        }
+        AppLogger.shared.write("ASK shown options=\(options.count)")
+        latestReport = "用户没有在面板里选择，直接补充了说明"
+        parsed.question.map { entries.append(.reply($0)) }
+        ask = options
     }
 
     /// Pre-checks a new version against the live app and highlights its targets.

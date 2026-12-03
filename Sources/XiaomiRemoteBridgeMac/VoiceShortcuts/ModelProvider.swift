@@ -48,8 +48,7 @@ struct ToolCall: Codable, Equatable {
     }
 }
 
-/// What one turn produced: the tool call, or text when the model chose to talk.
-/// Providers that think first may drop a forced `tool_choice`, so text is normal.
+/// What one turn produced: a tool call, or text when the model chose to talk.
 enum ModelReply: Equatable {
     case call(ToolCall)
     case text(String)
@@ -90,23 +89,23 @@ enum ModelProvider {
         return list.data.filter(\.canCallTools)
     }
 
-    /// One chat completion asked to call `tool`; returns that call or the text answer.
-    static func callTool(
+    /// One chat completion that may call any of `tools` or answer in text.
+    static func complete(
         _ endpoint: ModelEndpoint,
         model: String,
         messages: [ChatMessage],
-        tool: [String: Any]
+        tools: [[String: Any]]
     ) async throws -> ModelReply {
         struct Response: Decodable {
             struct Choice: Decodable { let message: ChatMessage }
             let choices: [Choice]
         }
-        let name = ((tool["function"] as? [String: Any])?["name"] as? String) ?? ""
+        let names = tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
         let body: [String: Any] = [
             "model": model,
             "messages": try JSONSerialization.jsonObject(with: encoder.encode(messages)),
-            "tools": [tool],
-            "tool_choice": ["type": "function", "function": ["name": name]],
+            "tools": tools,
+            "tool_choice": "auto",
             // Reasoning models spend most of the budget thinking; 2000 left some with no answer.
             "max_tokens": 8000,
         ]
@@ -116,7 +115,7 @@ enum ModelProvider {
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data = try await send(urlRequest)
         let message = (try? decoder.decode(Response.self, from: data))?.choices.first?.message
-        if let call = message?.toolCalls?.first(where: { $0.function.name == name }) { return .call(call) }
+        if let call = message?.toolCalls?.first(where: { names.contains($0.function.name) }) { return .call(call) }
         let text = (message?.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw ModelError.noToolCall(String(decoding: data, as: UTF8.self)) }
         return .text(text)
@@ -140,19 +139,18 @@ enum ModelProvider {
         return request
     }
 
-    /// `URLSession`'s async methods need macOS 12; the app supports 11.
     private static func send(_ request: URLRequest) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            URLSession.shared.dataTask(with: request) { data, response, error in
-                if let error { return continuation.resume(throwing: ModelError.unreachable(error.localizedDescription)) }
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let data = data ?? Data()
-                switch code {
-                case 200..<300: continuation.resume(returning: data)
-                case 401, 403: continuation.resume(throwing: ModelError.unauthorized)
-                default: continuation.resume(throwing: ModelError.http(code, String(decoding: data, as: UTF8.self)))
-                }
-            }.resume()
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw ModelError.unreachable(error.localizedDescription)
+        }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        switch code {
+        case 200..<300: return data
+        case 401, 403: throw ModelError.unauthorized
+        default: throw ModelError.http(code, String(decoding: data, as: UTF8.self))
         }
     }
 }
