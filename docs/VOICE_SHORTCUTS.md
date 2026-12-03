@@ -465,6 +465,148 @@ Google 的 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 解决的是「
 - 自测：同一版本目录两次生成的系统提示和 Schema 逐字节相同。
 - 真机：故意说一个标题差一个字的需求，确认 `NOT_FOUND` 附上的候选元素能让模型在第二轮改对。
 
+## 第五阶段：模型反问（草案，2026-12-03）
+
+### 背景
+
+现在模型每一轮只能做两件事：调用 `save_recipe` 交出配方，或者用文字回答（第三阶段）。需求含糊时，它要么猜一版配方等预检失败，要么用文字提问，再由用户开口或打字回答。遥控器上最顺手的操作其实是方向键加确定键，可模型没法给出让用户「选」的东西。
+
+这一阶段给模型加一个 `ask_user` 工具：模型用 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 描述一个小面板，调试窗口把它渲染出来，用户用方向键挑一个候选并按确定键，选择结果作为工具结果回传给模型。
+
+### 验证（2026-12-03，分支 `spike/a2ui-ask-user`）
+
+| 项目 | 结果 |
+| --- | --- |
+| A2UI 的 SwiftUI 渲染器（`A2UISwiftUI`） | 用 Command Line Tools 编译失败：它使用 SwiftUI 的 `@Entry` 宏，宏插件只随完整 Xcode 提供。本项目的构建、发布脚本和 Intel 上的源码安装都只依赖 Command Line Tools |
+| A2UI 核心层（`A2UISwiftCore` 与核心层的 `BasicCatalog`） | 编译通过，负责消息解析、Schema 校验、数据绑定和动作 |
+| 结构校验 | 合法面板通过；用了清单外的组件、给选项加未声明的字段、往动作里加字段、缺少 `action`、引用不存在的组件，五种写法都被拒绝，错误带 JSON 指针，例如 `VALIDATION_FAILED /components/2/action` |
+| 方向键与确定键 | 用自己的 SwiftUI 视图渲染，真实 Claude 窗口上：↑↓ 在候选间移动并实时框出对应元素，回车回传 `pickElement`。按键是用 `CGEvent.postToPid` 模拟的，没有用实体遥控器验证 |
+| Claude Sonnet 5.5（Magpie） | 强制反问 10 次全部合法。不强制时，模糊需求 3 次都反问，明确需求 3 次都直接给配方；已有歧义反馈的需求 3 次都直接改对了配方，没有多问 |
+| Gemini 3.5 Flash Lite（Magpie） | 反问 8 次全部不合法，带着校验错误重试 8 次也全部失败；强制反问 5 次都被忽略，直接给了配方 |
+| 体积与构建 | release 二进制 3.7 MB → 9.0 MB；clean release 构建 49 秒 → 102 秒（多出 swift-syntax） |
+
+验证中发现的问题，下文的设计都已针对处理：
+
+- **候选不能用树路径定位。** 几分钟内 Claude 窗口里模型菜单的 path 从 `…2.0.10.0` 变成 `…2.0.11.0`，旧 path 框中了另一个元素。候选改用与配方相同的 `match`。
+- **结构校验管不了语义。** Sonnet 在含糊需求的 8 个面板里都写出了 `titleContains: ["模型"]`，同时命中模型菜单和用量面板，和配方的歧义错误一样，A2UI 的 Schema 校验发现不了。
+- **自定义组件必须用 `$ref` 引用 A2UI 的公共类型。** A2UI 靠被引用类型的名字判断属性怎么解析，`action` 只写 `{"type": "object"}` 时会被静默忽略，按确定键没有任何反应。
+- **macOS 焦点有两个细节。** 普通 `.focusable()` 受系统「键盘导航」设置影响，要用 `.focusable(interactions: .edit)`；在 `onAppear` 里设焦点会丢，要等窗口成为 key window 后再设。
+- **面板里的独立按钮用方向键到不了。** 焦点停在候选列表里，所以「都不是」做成列表的最后一项，不做成单独的按钮。
+
+### 决定
+
+- 最低系统版本从 macOS 11 提到 macOS 14。
+- 只引入 A2UI 的核心层，版本精确锁定；不用 `A2UISwiftUI`，面板组件自己用 SwiftUI 实现。构建继续只依赖 Command Line Tools。
+- 面板只放进调试窗口，不做独立浮层。
+
+### 1. `ask_user` 工具
+
+- 参数是 `messages`：一个 A2UI 1.0 消息数组，依次为 `createSurface` 和 `updateComponents`。不接受 `updateDataModel`、`deleteSurface`、`callRendererFunction` 等其他消息。
+- 每轮最多一个面板。新的面板替换旧的；用户开口说话或打字也会收起当前面板。
+- `tool_choice` 用 `auto`。`save_recipe`、`ask_user` 和文字回答都是正常结果，不再强制工具调用：第三阶段已发现开了思考的模型不遵守强制 `tool_choice`。
+- 系统提示要求：能确定目标时直接给配方；拿不准用户指的是哪个元素时用 `ask_user`，不猜；问题一句话，不写说明文字。
+
+### 2. 组件清单
+
+清单 id 为 `https://vibe-remote.local/catalogs/ask/v1`，协议版本 `1.0`。只开放三种组件：
+
+| 组件 | 用途 | 限制 |
+| --- | --- | --- |
+| `Column` | 根容器 | 只能作根 |
+| `Text` | 一句问题 | 最多 80 字 |
+| `ElementChoice` | 在界面元素里选一个 | 候选 2 到 6 个 |
+
+`ElementChoice` 的字段：
+
+- `options`：每项是 `label`（中文说明，最多 80 字）和 `match`。`match` 只允许 `role`、`identifier`、`titleContains`，写法和配方相同；不开放 `focused`，因为面板只针对当前界面上看得见的元素。
+- `value`：`{"@path": "/picked"}`，用 `$ref` 指向 A2UI 的 `DataBinding`。
+- `action`：`{"event": {"name": "pickElement", "context": {"picked": {"@path": "/picked"}}}}`，用 `$ref` 指向 A2UI 的 `Action`。
+
+一个面板最多 8 个组件。「都不是」由应用自动加在候选末尾，不由模型声明。
+
+组件和字段的说明由清单生成后拼进系统提示，和第四阶段的步骤目录一样，同一版本逐字节固定。
+
+### 3. 两层校验
+
+模型的面板在显示前依次通过：
+
+1. **结构**：A2UI 核心层按严格模式校验（`ValidationConfig.strict`）。
+2. **语义**：每个候选的 `match` 在生成时的快照里必须恰好命中一个元素，且两个候选不能命中同一个元素。这一步复用配方的唯一性检查。
+
+任一层失败时，按第四阶段的反馈格式回传给模型并自动重试一次：
+
+```text
+INVALID_SURFACE /components/2/action：Required property 'action' is missing
+AMBIGUOUS 候选 2：命中 2 个元素（AXPopUpButton「模型：Opus 5.5 中等」@…、AXPopUpButton「用量：每周 · 所有模型」@…），需要更具体
+```
+
+`INVALID_SURFACE` 是这一阶段新增的代码，附 A2UI 的错误码和 JSON 指针。重试仍然失败时，不显示面板，把模型写的问题文字作为普通回复显示，用户照常口述回答。
+
+**按会话降级**：同一个调试会话里，`ask_user` 连续两次校验失败（含重试）后，本会话不再提供这个工具，只保留 `save_recipe` 和文字回答，并在运行日志里记一行。这样小模型不必单独列入名单，也不会反复浪费请求：Flash Lite 的实测就是这种情况。
+
+### 4. 渲染与操作
+
+- 面板显示在调试窗口的对话列表底部，问题在上，候选在下。
+- 打开时焦点直接落在候选列表上：用 `.focusable(interactions: .edit)`，窗口成为 key window 后再设置焦点。
+- ↑↓ 在候选间移动，到头后循环；确定键选中；返回键等同于「都不是」。遥控器的这些键在 Vibe Remote 自己的窗口里需要发出方向键、回车和 Esc，见「待确认」。
+- 每次移动后按当前界面实时匹配这一项的 `match`，用现有的 `ElementHighlight` 框出元素 1.5 秒。命中数不是 1 时（界面在生成之后变了），这一项标出「界面里找不到」或「命中多个」，仍然可以选，回传时一并告诉模型。
+- 列表右侧用淡色小字显示元素的角色和标题片段，不显示 path。
+
+### 5. 回传
+
+选中后，用户的选择作为 `ask_user` 这次调用的工具结果回传给模型：
+
+```text
+用户选了：模型菜单（Opus 5.5 中等）
+match：{"role":"AXPopUpButton","titleContains":["模型：Opus","Model: Opus"]}
+当前界面命中 1 个
+```
+
+选「都不是」时回传「用户表示都不是，请等待用户补充说明」，并把焦点交回输入框，方便直接按住语音键补充。
+
+`match` 原样回传，模型可以直接写进下一版配方。
+
+### 6. 隐私与会话
+
+- 面板和选择结果只存在调试会话里，随会话一起过期和清除，不写入磁盘。
+- 回传的内容来自已经发给模型的快照，没有新增发送任何界面信息。
+- 运行日志只记 `ASK shown|picked|none|invalid|disabled` 和候选数，不记问题文字和元素标题。
+
+### 7. 构建与发布
+
+| 位置 | 改动 |
+| --- | --- |
+| `Package.swift` | `swift-tools-version` 6.1，`platforms` 改为 `.macOS(.v14)`；精确锁定 `a2ui-project/a2ui` 的版本，只依赖 `A2UISwiftCore` 和 `BasicCatalog`；`swift-json-schema` 只用来构造自定义组件的 Schema，跟随 A2UI 锁定的小版本 |
+| `Resources/Info.plist` | `LSMinimumSystemVersion` 改为 `14.0` |
+| `scripts/build-app.sh` | 构建三元组从 `macosx11.0` 改为 `macosx14.0` |
+| `scripts/verify-app.sh` | 期望的最低版本改为 `14.0` |
+| `scripts/install.sh` | 版本检查改为 14，提示「需要 macOS 14 或更高版本」 |
+| README | 系统要求改为 macOS 14+ |
+| `THIRD_PARTY_NOTICES.md` | 增加随应用分发的 A2UI（Apache-2.0）、swift-collections（Apache-2.0）和 swift-json-schema（MIT）的声明；swift-syntax 只在编译期展开宏，不进入应用。Apache-2.0 与本项目的 GPL-3.0-only 兼容 |
+
+发布时检查 `appcast.xml` 里新版本带有 `sparkle:minimumSystemVersion` 为 `14.0`。`generate_appcast` 会从应用的 `LSMinimumSystemVersion` 读取这个值，这样 macOS 11–13 的用户不会收到装不上的更新。
+
+`scripts/test.sh` 用 `swiftc` 直接编译源文件，链接不到 Swift 包，所以：
+
+- 语义校验、反馈文本和按会话降级写成不依赖 A2UI 的纯 Swift 代码，纳入现有自测。
+- 结构校验的用例放在 `Tests/fixtures/ask/` 下（合法面板和每种越界写法各一份，文件名写明期望的错误码）。组件清单和面板解析放进独立的库目标 `AskSurface`（应用是可执行目标，别的目标无法引用它的代码），应用和新增的小型可执行目标 `AskSurfaceCheck` 共用；`AskSurfaceCheck` 逐个校验用例并比对错误码，`scripts/test.sh` 用 `swift run AskSurfaceCheck Tests/fixtures/ask` 调用它。不用 `swift test`：只有 Command Line Tools 时找不到 `Testing` 模块（2026-12-03 实测，现有测试目标同样如此）。
+
+### 不做
+
+- 不用 `A2UISwiftUI` 和基础清单的其余组件。
+- 不用 A2UI 的函数调用（`callRendererFunction`、`callAgentFunction`），不向模型同步数据模型，不做流式的部分面板。
+- 不做参数表单，例如确认 `typeText` 的文字或 `repeat` 的次数。需要时再新增组件。
+- 不把面板用在调试窗口以外，例如 Claude Code 运行中的提问。
+
+### 验收
+
+- 自测：候选唯一性检查覆盖命中 0 个、命中多个、两个候选命中同一元素；反馈文本格式固定；连续两次失败后本会话不再提供 `ask_user`。
+- `AskSurfaceCheck`：`Tests/fixtures/ask/` 里的合法面板通过严格校验，每种越界写法得到文件名里期望的错误码和 JSON 指针。
+- 真机：用实体遥控器在调试窗口里完成「↓ 选中、框出元素、确定、模型据此给出配方、预检通过」一整轮。
+- 真机：对 Claude 桌面版说「打开模型那个菜单」，在模型菜单和用量面板同时存在时，模型要么直接给出只命中模型菜单的配方，要么反问；不出现命中两个元素的配方。
+- 真机：用一个小模型（例如 Gemini 3.5 Flash Lite）生成，确认失败两次后自动降级为文字反问，调试流程不中断。
+- 发布：`verify-app.sh` 通过；生成的 `appcast.xml` 带 `sparkle:minimumSystemVersion` 14.0。
+
 ## 已验证
 
 - Magpie 的 `/v1/chat/completions` 在本机无需调用方密钥；带一个随意的 `Authorization` 头也照常返回，不会被拒绝。
@@ -476,3 +618,5 @@ Google 的 [A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) 解决的是「
 1. 其他用户可能在 Magpie 里设置了调用方密钥。设计上 Magpie 来源也保留一个可选的 Key 字段：收到 401 时提示用户填写，存进钥匙串。需要找一台设了密钥的环境验证返回码。
 2. 口述需求时，是在调试窗口的输入框里用遥控器语音听写，还是直接接收遥控器的音频另做转写。首版倾向前者：复用现有的「按住说话」，不新增语音识别。
 3. 30 分钟空闲、2 小时上限是否合适，需要在真实调试中观察后再定是否做成可配置。
+4. Vibe Remote 自己的窗口在前台时，遥控器的方向键、确定键和返回键是否按全局图层发出 ↑↓、回车和 Esc。第五阶段的验证用模拟按键完成，需要用实体遥控器确认；不是的话，要为调试窗口加一层固定的键位。
+5. 提到 macOS 14 后，现有 macOS 11–13 用户留在 0.6.x。是否在 README 里注明最后一个支持旧系统的版本，发布第五阶段前决定。
