@@ -280,7 +280,19 @@ struct Recipe: Equatable, Identifiable {
                     if hits.isEmpty && label == "1" { errors.append("第 1 步的条件在界面里找不到元素") }
                 }
                 switch step {
-                case let .ifExists(_, then, other):
+                case let .ifExists(match, then, other):
+                    // A focus test names the place focus may be in, so it must
+                    // point at one element whether or not focus is there now.
+                    if match.focused != nil {
+                        var anywhere = match
+                        anywhere.focused = nil
+                        let hits = snapshot.filter(anywhere.matches)
+                        if hits.count > 1 {
+                            let named = hits.prefix(5).map { "\($0.label) @\($0.path)" }.joined(separator: "、")
+                            errors.append("第 \(label) 步按焦点判断的条件命中 \(hits.count) 个元素（\(named)），焦点在其中任何一个里都会成立，需要更具体")
+                        }
+                        if hits.isEmpty { errors.append("第 \(label) 步按焦点判断的条件在界面里找不到元素") }
+                    }
                     visit(then, number: label + ".是.")
                     visit(other, number: label + ".否.")
                 case let .repeatSteps(_, _, body):
