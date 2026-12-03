@@ -498,7 +498,13 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         isStreaming = true
         let started = Date()
         voiceStreamStartedAt = started
-        voiceCountdown.start(at: started) { [weak self] left in self?.onVoiceContinuation?(.countdown(left)) }
+        voiceCountdown.start(at: started) { [weak self] left in
+            guard let self else { return }
+            // Only a held chord can be kept down across a fresh press; hardware
+            // Fn goes up with the key, which ends the dictation.
+            let continues = if case .shortcut = self.appliedVoiceBinding { true } else { false }
+            self.onVoiceContinuation?(.countdown(left, continues: continues))
+        }
     }
 
     func bluetoothBridge(_ bridge: XiaomiBluetoothBridge, didUpdateBatteryLevel percent: Int) {
@@ -644,21 +650,24 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         settings.binding(for: .tap(.microphone), app: frontmostBundleID) ?? .preset(.disabled)
     }
 
-    /// The configured binding, except that a `FocusTalk` recipe is hardware Fn
-    /// while focus sits on its Fn side.
+    /// The configured binding, except that a `FocusTalk` recipe becomes the
+    /// side focus sits on: hardware Fn or a held chord.
     private var desiredVoiceBinding: ButtonBinding {
         let binding = configuredVoiceBinding
         guard let talk = binding.recipe.flatMap({ FocusTalk($0.steps) }), let app = frontmostBundleID else { return binding }
         let chain = AXTree.focusChain(app: app)
-        let holdsFn = talk.holdsFn(focusChain: chain)
+        let side = talk.side(focusChain: chain)
         // Logged when it changes, so a test shows what focus was read as.
-        let note = "fn=\(holdsFn) focus=\(chain.first.map { $0.forModel.label } ?? "none") depth=\(chain.count)"
+        let note = "side=\(side) focus=\(chain.first.map { $0.forModel.label } ?? "none") depth=\(chain.count)"
         if note != lastFocusNote {
             lastFocusNote = note
             AppLogger.shared.write("VOICE FOCUS \(note)")
         }
-        if holdsFn { return .hardwareFn }
-        return talk.heldChord.map(ButtonBinding.shortcut) ?? binding
+        switch side {
+        case .fn: return .hardwareFn
+        case let .chord(chord): return .shortcut(chord)
+        case .steps: return binding
+        }
     }
 
     private func syncFocusWatcher() {

@@ -522,37 +522,51 @@ extension RecipeStep: Codable {
 /// Fn has to be mapped before the key goes down, so the app watches focus and
 /// maps Fn while `holdsFn` says so; the recipe runs only on the other side.
 struct FocusTalk: Equatable {
-    let match: ElementMatch
-    /// Whether Fn is the side where focus is inside `match`.
-    let whenInside: Bool
-    /// The other side when it is one chord. The voice key then holds it while
-    /// held, like a shortcut binding: push-to-talk chords such as Claude's ⌘D
-    /// stop as soon as they are let go, so a tap would end dictation at once.
-    let heldChord: KeyChord?
+    /// What the voice key does on one side of the focus test.
+    enum Side: Equatable {
+        /// Hardware Fn while the key is held.
+        case fn
+        /// Held while the key is held, like a shortcut binding: push-to-talk
+        /// chords such as Claude's ⌘D stop as soon as they are let go, so a tap
+        /// would end dictation at once.
+        case chord(KeyChord)
+        /// Other steps, run as the recipe when the key goes down.
+        case steps
 
+        init(_ steps: [RecipeStep]) {
+            if steps == [.pressToTalk] {
+                self = .fn
+                return
+            }
+            guard steps.count == 1, case let .keys(chord) = steps[0] else {
+                self = .steps
+                return
+            }
+            self = .chord(chord)
+        }
+    }
+
+    let match: ElementMatch
+    /// The side while focus is inside `match`.
+    let inside: Side
+    let outside: Side
+
+    /// One focused `ifExists` whose sides are Fn or a lone chord; plain steps
+    /// are allowed only opposite Fn, otherwise it is an ordinary recipe.
     init?(_ steps: [RecipeStep]) {
         guard steps.count == 1, case let .ifExists(match, then, other) = steps[0], match.focused == true else { return nil }
-        let rest: [RecipeStep]
-        if then == [.pressToTalk], !Recipe.mentionsTalk(other) {
-            whenInside = true
-            rest = other
-        } else if other == [.pressToTalk], !Recipe.mentionsTalk(then) {
-            whenInside = false
-            rest = then
-        } else {
-            return nil
-        }
+        let sides = [Side(then), Side(other)]
+        guard ![then, other].contains(where: { Side($0) != .fn && Recipe.mentionsTalk($0) }),
+              sides.contains(.fn) || !sides.contains(.steps)
+        else { return nil }
         self.match = match
-        guard rest.count == 1, case let .keys(chord) = rest[0] else {
-            heldChord = nil
-            return
-        }
-        heldChord = chord
+        inside = sides[0]
+        outside = sides[1]
     }
 
     /// `chain` is the focused element and its ancestors, all marked focused.
-    func holdsFn(focusChain chain: [AXNode]) -> Bool {
-        chain.contains(where: match.matches) == whenInside
+    func side(focusChain chain: [AXNode]) -> Side {
+        chain.contains(where: match.matches) ? inside : outside
     }
 }
 
