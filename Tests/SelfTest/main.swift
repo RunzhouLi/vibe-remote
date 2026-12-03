@@ -2441,8 +2441,10 @@ do {
             talk?.holdsFn(focusChain: sideChain) == true && talk?.holdsFn(focusChain: mainChain) == false &&
             talk?.holdsFn(focusChain: []) == false &&
             flipped?.holdsFn(focusChain: sideChain) == true && flipped?.holdsFn(focusChain: mainChain) == false &&
+            talk?.heldChord == KeyNames.chord("cmd+d") && flipped?.heldChord == KeyNames.chord("cmd+d") &&
+            FocusTalk(steps(#"[{"type":"ifExists","match":{"role":"AXGroup","focused":true},"then":[{"type":"pressToTalk"}],"else":[{"type":"keys","chord":"cmd+d"},{"type":"keys","chord":"esc"}]}]"#))?.heldChord == nil &&
             Recipe.problems(in: talkSteps, shipped: false).isEmpty,
-        "recipes: a voice-key focus test maps hardware Fn on its pressToTalk side and the recipe on the other"
+        "recipes: a voice-key focus test maps hardware Fn on its pressToTalk side, and holds a lone chord on the other"
     )
     check(
         problems(#"[{"type":"pressToTalk"}]"#).contains { $0.contains("pressToTalk 只能") } &&

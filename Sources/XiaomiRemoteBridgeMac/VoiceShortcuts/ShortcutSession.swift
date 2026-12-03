@@ -101,7 +101,7 @@ final class ShortcutSession {
     static let voiceKeyNote = """
     这个捷径绑定在遥控器的语音键上，用户会按住它说话。语音键还有一个步骤：
     - pressToTalk：按住语音键期间保持硬件 Fn，交给 Chatterfly 这类按住 Fn 听写的工具，松开即结束。需求里说「用 Fn」「按住说话」「Fn 听写」时用它，不要用菜单里的开始听写代替。
-    pressToTalk 只能这样用：整个配方只有一个 ifExists，match 带 "focused": true，pressToTalk 是其中一支唯一的一步；另一支写普通步骤。应用会跟着焦点提前把语音键切成 Fn，所以「试一次」不会执行这一步。
+    pressToTalk 只能这样用：整个配方只有一个 ifExists，match 带 "focused": true，pressToTalk 是其中一支唯一的一步；另一支写普通步骤；另一支如果只有一个 keys，语音键会在按住期间一直按着这个组合键、松开时松开（适合 ⌘D 这类按住才说话的听写）。应用会跟着焦点提前切换语音键，所以「试一次」不会执行 pressToTalk。
 
 
     """
