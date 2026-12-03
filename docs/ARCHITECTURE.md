@@ -88,7 +88,7 @@ RC003 的 F5→Fn 是一个明确的 macOS 平台策略，只对该设备 HID �
 | 平台 | 当前状态 | 边界 |
 | --- | --- | --- |
 | macOS | RC003 已实现 | CoreBluetooth、IOHID、CoreAudio、AppKit；最低部署目标 11 |
-| Windows | planned（`apps/windows/rc003/` 已有源码/构建候选，未真机验收） | 需独立验证蓝牙、Raw HID、系统音频和按键注入权限模型 |
+| Windows | planned | 需独立验证蓝牙、Raw HID、系统音频和按键注入权限模型 |
 | Linux | planned | 需独立验证 BlueZ、evdev/uhid、PipeWire/PulseAudio 与桌面会话权限 |
 
 这里的 Windows/Linux 技术名只是候选边界，不代表已经选型或实现。
@@ -97,7 +97,7 @@ RC003 的 F5→Fn 是一个明确的 macOS 平台策略，只对该设备 HID �
 
 DJI 官方资料说明接收器可以通过 USB-C 连接电脑；发射器直接蓝牙连接的官方兼容范围没有把桌面系统列为通用直连目标，因此项目没有把产品带蓝牙直接等同于桌面麦克风支持。随后在真实 Windows 11 主机上采集到 `DJI-MIC2-*` 蓝牙设备、标准 Hands-Free/HFP 服务和录音端点证据。实现仍以“系统录音端点当前可用”为通过条件：仅已配对不算成功，也不复用 RC003 的 BLE GATT/ATVV 协议。
 
-macOS 通过 CoreAudio 枚举用户可选输入，识别 DJI Mic 2 后仍由用户明确选择；Windows 通过 PortAudio 枚举录音端点，并在设置窗口中提供 RC003 / DJI Mic 2 明确设备选择。选择 DJI 后只显示系统录音输入与硬件控制边界，不启动 RC003 BLE/HID/ATVV 桥，也不把发射器的录音/连接/电源键伪装成 Windows 可映射按键。两端都不修改系统默认麦克风、不保存音频内容。当前状态为开发/真机验收中，不能在连续录音门通过前标为完整支持。
+macOS 通过 CoreAudio 枚举用户可选输入，识别 DJI Mic 2 后仍由用户明确选择，不修改系统默认麦克风、不保存音频内容。当前状态为开发/真机验收中，不能在连续录音门通过前标为完整支持。
 
 官方依据：
 
@@ -128,8 +128,6 @@ apps/<platform>/
 ```
 
 在第二个实现出现前不决定共享核心必须使用 Swift、Rust、C++ 或其他语言。先用 schema 固定跨语言事实，再由真实复用与部署约束选择实现语言。
-
-`apps/windows/rc003/` 是一个例外说明：它是**同一个设备（RC003）的第二个平台**候选，不是第二个设备适配器，因此提前以 `apps/<platform>/<device-id>/` 的形式独立落地，而不等待 `core/`/`platforms/` 抽象出现。它是纯 Python 实现，与 `Sources/XiaomiRemoteBridgeMac` 的 Swift 代码没有共享依赖；在真机验收前只是 source/build candidate，见该目录自己的 README（含"Known gaps"一节列出的真机待核验事项）。
 
 ## 兼容原则
 
