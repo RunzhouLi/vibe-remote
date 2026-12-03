@@ -99,6 +99,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case arrowLeft
     case arrowRight
     case deleteBackward
+    case scrollUp
+    case scrollDown
     case showDesktop
     case contextMenu
     case appSwitcher
@@ -121,6 +123,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .arrowLeft: return "方向左"
         case .arrowRight: return "方向右"
         case .deleteBackward: return "Delete（退格）"
+        case .scrollUp: return "向上滚动"
+        case .scrollDown: return "向下滚动"
         case .showDesktop: return "显示桌面"
         case .contextMenu: return "上下文菜单（Shift-F10）"
         case .appSwitcher: return "切换应用（Command-Tab）"
@@ -369,6 +373,11 @@ struct ButtonBindingLayers: Equatable {
         .tap(.tv): .shortcut(KeyChord(keyCode: 31, keyLabel: "O", modifiers: .control)),
     ]
 
+    static let pageKeyDefaults: [KeyTrigger: (old: ButtonBinding, new: ButtonBinding)] = [
+        .tap(.volumeUp): (.shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])), .preset(.scrollUp)),
+        .tap(.volumeDown): (.shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])), .preset(.scrollDown)),
+    ]
+
     static let defaults = ButtonBindingLayers(
         global: [
             .tap(.microphone): .hardwareFn,
@@ -379,9 +388,9 @@ struct ButtonBindingLayers: Equatable {
             .tap(.right): .preset(.arrowRight),
             .tap(.down): .preset(.arrowDown),
             .tap(.back): .preset(.deleteBackward),
-            .tap(.volumeUp): .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
+            .tap(.volumeUp): .preset(.scrollUp),
             .tap(.home): .preset(.appSwitcher),
-            .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
+            .tap(.volumeDown): .preset(.scrollDown),
             .tap(.menu): .preset(.disabled),
             .tap(.tv): .preset(.disabled),
             .hold(.tv): .preset(.toggleMicrophone),
