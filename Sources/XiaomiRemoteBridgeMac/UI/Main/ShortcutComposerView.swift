@@ -38,6 +38,7 @@ final class ShortcutComposer: ObservableObject {
     @Published private(set) var ask: [(label: String, match: ElementMatch)]?
 
     private var endpoint: ModelEndpoint?
+    private var claude: URL?
     private var session: ShortcutSession?
     private var latestReport = ""
 
@@ -55,23 +56,26 @@ final class ShortcutComposer: ObservableObject {
     var hasSession: Bool { session != nil }
 
     func connect() async {
+        claude = ModelProvider.claudeCode()
         endpoint = settings.shortcutEndpoint.isEmpty
             ? ModelProvider.magpie()
             : ModelEndpoint(base: settings.shortcutEndpoint, apiKey: ShortcutKeychain.read(account: settings.shortcutEndpoint))
-        guard let endpoint else {
-            endpointNote = settings.shortcutEndpoint.isEmpty ? "没找到正在运行的 Magpie，可以填写其他 OpenAI 兼容端点" : "端点地址无效"
-            models = []
-            return
+        let remote = await remoteModels()
+        models = (claude == nil ? [] : ModelProvider.claudeModels) + remote.models
+        let notes = [claude == nil ? nil : "使用本机 Claude Code", remote.note].compactMap { $0 }
+        endpointNote = notes.isEmpty ? "没找到 Claude Code 或 Magpie，可以填写 OpenAI 兼容端点" : notes.joined(separator: "；")
+        if !models.contains(where: { $0.id == settings.shortcutModel }) {
+            settings.shortcutModel = (models.first { $0.id.contains("sonnet") } ?? models.first)?.id ?? ""
         }
+    }
+
+    /// Magpie or the entered endpoint; a missing Magpie is not worth a note.
+    private func remoteModels() async -> (models: [ModelInfo], note: String?) {
+        guard let endpoint else { return ([], settings.shortcutEndpoint.isEmpty ? nil : "端点地址无效") }
         do {
-            models = try await ModelProvider.models(endpoint)
-            endpointNote = endpoint.isMagpie ? "使用本机 Magpie" : "使用 \(endpoint.baseURL.host ?? "自定义端点")"
-            if !models.contains(where: { $0.id == settings.shortcutModel }) {
-                settings.shortcutModel = (models.first { $0.id.contains("sonnet") } ?? models.first)?.id ?? ""
-            }
+            return (try await ModelProvider.models(endpoint), endpoint.isMagpie ? "使用本机 Magpie" : "使用 \(endpoint.baseURL.host ?? "自定义端点")")
         } catch {
-            models = []
-            endpointNote = error.localizedDescription
+            return ([], error.localizedDescription)
         }
     }
 
@@ -219,12 +223,12 @@ final class ShortcutComposer: ObservableObject {
     }
 
     private func generate(retry: Bool) async {
-        guard let session, let endpoint, !settings.shortcutModel.isEmpty else {
+        let model = settings.shortcutModel
+        guard let session, let complete = completion(session, model: model) else {
             entries.append(.note("先选一个模型"))
             return
         }
-        let model = settings.shortcutModel
-        busy = "\(model) 正在写配方…"
+        busy = "\(models.first { $0.id == model }?.name ?? model) 正在写配方…"
         defer { busy = "" }
         let started = Date()
         // Outcome and timing only: the request and the screen stay out of the log.
@@ -232,12 +236,7 @@ final class ShortcutComposer: ObservableObject {
             AppLogger.shared.write("SHORTCUT \(app) model=\(model) \(outcome) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
         }
         do {
-            let reply = try await ModelProvider.complete(
-                endpoint,
-                model: model,
-                messages: session.messages,
-                tools: session.tools
-            )
+            let reply = try await complete()
             let call: ToolCall
             switch reply {
             case let .text(text):
@@ -282,6 +281,25 @@ final class ShortcutComposer: ObservableObject {
             log("result=error")
             entries.append(.note(error.localizedDescription))
         }
+    }
+
+    /// One turn with the chosen model: Claude Code, or the OpenAI-compatible endpoint.
+    private func completion(_ session: ShortcutSession, model: String) -> (() async throws -> ModelReply)? {
+        if model.hasPrefix(ModelProvider.claudeModelPrefix) {
+            guard let claude else { return nil }
+            return {
+                try await ModelProvider.completeWithClaude(
+                    claude,
+                    conversation: session.claude,
+                    model: model,
+                    system: ShortcutSession.claudeSystemPrompt,
+                    prompt: session.claudePrompt,
+                    tools: session.tools
+                )
+            }
+        }
+        guard let endpoint, !model.isEmpty else { return nil }
+        return { try await ModelProvider.complete(endpoint, model: model, messages: session.messages, tools: session.tools) }
     }
 
     /// Shows the model's panel once A2UI accepts its shape and every option names
