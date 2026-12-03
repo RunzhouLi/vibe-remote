@@ -173,7 +173,7 @@ BlackHole 可以用 `brew uninstall --cask blackhole-2ch` 卸载，或者按 [Bl
 | 电源 | `Esc`（打断 Claude） | |
 | 方向 / OK | 方向键 / `Return` | |
 | 返回 | `Delete` | |
-| 音量 + / − | `Page Up` / `Page Down`（翻页） | |
+| 音量 + / − | 向上 / 向下滚动（长按连续滚动） | |
 | 主页 | `⌘Tab` 切换应用，按住期间用左右键挑选 | |
 | 菜单 | 无 | |
 | TV | 无 | 切换麦克风 |

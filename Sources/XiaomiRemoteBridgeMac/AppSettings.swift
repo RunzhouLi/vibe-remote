@@ -68,6 +68,7 @@ final class AppSettings: ObservableObject {
         // Bumped when the Claude layer gains defaults; v2 moved side chat off Power.
         static let claudeActionsSeeded = "claudeActionsSeeded3"
         static let retiredTapDefaultsCleared = "retiredTapDefaultsCleared"
+        static let pageKeysBecameScroll = "pageKeysBecameScroll"
         static let shortcutModel = "shortcutModel"
         static let shortcutEndpoint = "shortcutEndpoint"
         static let shortcutConsentApps = "shortcutConsentApps"
@@ -214,6 +215,15 @@ final class AppSettings: ObservableObject {
                 .forEach { bindingLayers.global[$0.key] = .preset(.disabled) }
             defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
             defaults.set(true, forKey: Keys.retiredTapDefaultsCleared)
+        }
+        // The volume keys used to send Page Up/Down, a whole page per repeat; a
+        // volume tap still on that old default becomes the finer scroll once.
+        if !defaults.bool(forKey: Keys.pageKeysBecameScroll) {
+            ButtonBindingLayers.pageKeyDefaults
+                .filter { bindingLayers.global[$0.key] == $0.value.old }
+                .forEach { bindingLayers.global[$0.key] = $0.value.new }
+            defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
+            defaults.set(true, forKey: Keys.pageKeysBecameScroll)
         }
     }
 

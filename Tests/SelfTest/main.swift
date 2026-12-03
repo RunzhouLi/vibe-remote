@@ -777,6 +777,26 @@ do {
     )
     UserDefaults().removePersistentDomain(forName: suiteName + ".fresh")
 }
+do {
+    let suiteName = "XiaomiRemoteBridgeMacSelfTest.pageKeys.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let old = ButtonBindingLayers.pageKeyDefaults
+    let saved = ButtonBindingLayers(
+        global: [.tap(.volumeUp): old[.tap(.volumeUp)]!.old, .tap(.volumeDown): .preset(.playPause)],
+        appOverrides: [:]
+    )
+    defaults.set(try! JSONEncoder().encode(saved), forKey: "keyTriggerLayers")
+    let migrated = AppSettings(defaults: defaults)
+    let firstLoad = migrated.bindingLayers.global
+    migrated.setBinding(old[.tap(.volumeUp)]!.old, for: .tap(.volumeUp), app: nil)
+    let global = AppSettings(defaults: defaults).bindingLayers.global
+    check(
+        firstLoad[.tap(.volumeUp)] == .preset(.scrollUp) && firstLoad[.tap(.volumeDown)] == .preset(.playPause) &&
+            global[.tap(.volumeUp)] == old[.tap(.volumeUp)]!.old,
+        "a volume tap still on Page Up/Down becomes the finer scroll once, a changed one is kept, and Page Up chosen again survives"
+    )
+}
 check(
     KeyTrigger(storageKey: "hold:power") == nil && KeyTrigger(storageKey: "hold:microphone") == nil &&
         KeyTrigger(storageKey: "hold:ok") == .hold(.ok),
@@ -977,9 +997,9 @@ check(
         .tap(.right): .preset(.arrowRight),
         .tap(.down): .preset(.arrowDown),
         .tap(.back): .preset(.deleteBackward),
-        .tap(.volumeUp): .shortcut(KeyChord(keyCode: 116, keyLabel: "Page Up", modifiers: [])),
+        .tap(.volumeUp): .preset(.scrollUp),
         .tap(.home): .preset(.appSwitcher),
-        .tap(.volumeDown): .shortcut(KeyChord(keyCode: 121, keyLabel: "Page Down", modifiers: [])),
+        .tap(.volumeDown): .preset(.scrollDown),
         .tap(.menu): .preset(.disabled),
         .tap(.tv): .preset(.disabled),
         .hold(.tv): .preset(.toggleMicrophone),

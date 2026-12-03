@@ -67,6 +67,10 @@ enum KeyboardInjector {
             postKey(code: 124)
         case .deleteBackward:
             postKey(code: 51)
+        case .scrollUp:
+            return postScroll(pixels: scrollStep)
+        case .scrollDown:
+            return postScroll(pixels: -scrollStep)
         case .showDesktop:
             postKey(code: 103, flags: .maskSecondaryFn)
         case .contextMenu:
@@ -174,6 +178,27 @@ enum KeyboardInjector {
         up.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+    }
+
+    /// One press, or one autorepeat tick while held, scrolls this far: a few
+    /// lines, so holding the key glides instead of jumping a page per tick.
+    private static let scrollStep: Int32 = 60
+
+    /// Scrolls whatever is under the pointer, like a wheel; positive is up.
+    private static func postScroll(pixels: Int32) -> Bool {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let event = CGEvent(
+                  scrollWheelEvent2Source: source,
+                  units: .pixel,
+                  wheelCount: 1,
+                  wheel1: pixels,
+                  wheel2: 0,
+                  wheel3: 0
+              )
+        else { return false }
+        event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+        event.post(tap: .cghidEventTap)
+        return true
     }
 
     /// Posts a single real right-click (down + up) at the current mouse cursor
