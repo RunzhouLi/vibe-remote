@@ -468,9 +468,8 @@ final class HIDRemoteMonitor {
     }
 
     private func openWheel(_ wheel: Wheel, opener: RemoteButton) {
-        holdWheel.open(wheel, opener: opener, app: frontmostApp?(), at: ProcessInfo.processInfo.systemUptime)
         AppLogger.shared.write("HID WHEEL open \(opener.rawValue)")
-        scheduleWheelDeadline()
+        apply(holdWheel.open(wheel, opener: opener, app: frontmostApp?(), at: ProcessInfo.processInfo.systemUptime))
     }
 
     /// A wheel opened over one app closes when another comes to the front.

@@ -5,7 +5,6 @@ import Foundation
 /// deadline ticks with timestamps, schedules a tick at `nextDeadline`, and acts
 /// on the returned effect. See docs/HOLD_WHEEL.md.
 struct HoldWheel {
-    static let showDelay: TimeInterval = 0.25
     static let idleClose: TimeInterval = 4
 
     enum CloseReason: String, Equatable {
@@ -39,9 +38,8 @@ struct HoldWheel {
         let opener: RemoteButton
         /// The frontmost app when it opened; the wheel belongs to that app's layer.
         let app: String?
-        /// When it opened or last took a key; both deadlines count from here.
+        /// When it opened or last took a key; the idle close counts from here.
         var lastActivity: TimeInterval
-        var shown: Bool
     }
 
     enum State: Equatable {
@@ -59,11 +57,15 @@ struct HoldWheel {
 
     var nextDeadline: TimeInterval? {
         guard case let .open(open) = state else { return nil }
-        return open.lastActivity + (open.shown ? Self.idleClose : Self.showDelay)
+        return open.lastActivity + Self.idleClose
     }
 
-    mutating func open(_ wheel: Wheel, opener: RemoteButton, app: String?, at time: TimeInterval) {
-        state = .open(Open(wheel: wheel, opener: opener, app: app, lastActivity: time, shown: false))
+    /// Shows at once: with no way to press two keys together, the user lets go of
+    /// the opener first and needs to see that the hold took before picking.
+    @discardableResult
+    mutating func open(_ wheel: Wheel, opener: RemoteButton, app: String?, at time: TimeInterval) -> Effect {
+        state = .open(Open(wheel: wheel, opener: opener, app: app, lastActivity: time))
+        return .show(wheel)
     }
 
     mutating func keyDown(_ button: RemoteButton, at time: TimeInterval) -> KeyDown {
@@ -91,12 +93,8 @@ struct HoldWheel {
     }
 
     mutating func tick(at time: TimeInterval) -> Effect? {
-        guard case var .open(open) = state else { return nil }
-        if time >= open.lastActivity + Self.idleClose { return cancel(.idle) }
-        guard !open.shown, time >= open.lastActivity + Self.showDelay else { return nil }
-        open.shown = true
-        state = .open(open)
-        return .show(open.wheel)
+        guard case let .open(open) = state, time >= open.lastActivity + Self.idleClose else { return nil }
+        return cancel(.idle)
     }
 
     /// Closes the wheel without running anything; `nil` when it was not open.

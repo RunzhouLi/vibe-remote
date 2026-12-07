@@ -91,6 +91,8 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             case let .show(wheel):
                 let hint = !self.settings.wheelHintShown
                 self.wheelOverlay.show(wheel, hint: hint)
+                // Heard from the couch without watching the screen: the hold took.
+                self.play(.ready)
                 if hint { self.settings.wheelHintShown = true }
             case let .pick(slot, _):
                 self.wheelOverlay.pick(slot)

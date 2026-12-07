@@ -1430,24 +1430,16 @@ do {
         .center: WheelEntry(binding: .preset(.returnKey)),
     ])
     var machine = HoldWheel()
-    machine.open(full, opener: .menu, app: "app", at: 10)
-    let showDeadline = machine.nextDeadline
-    let early = machine.tick(at: 10.2)
-    let shown = machine.tick(at: 10.25)
+    let shown = machine.open(full, opener: .menu, app: "app", at: 10)
     let idleDeadline = machine.nextDeadline
+    let quiet = machine.tick(at: 13.9)
     let pick = machine.keyDown(.right, at: 10.5)
     check(
-        showDeadline == 10.25 && early == nil && shown == .show(full) && idleDeadline == 14 &&
+        shown == .show(full) && idleDeadline == 14 && quiet == nil &&
             pick == HoldWheel.KeyDown(consumed: true, effect: .pick(.right, WheelEntry(binding: .preset(.playPause)))) &&
             machine.state == .closed && machine.nextDeadline == nil &&
             machine.keyUp(.right) && !machine.keyUp(.right) && !machine.keyUp(.menu),
-        "wheel: it shows 0.25 s after opening and would close 4 s after, an arrow picks its slot and closes it, and that key's release is swallowed but not the opener's"
-    )
-
-    machine.open(full, opener: .menu, app: "app", at: 0)
-    check(
-        machine.keyDown(.right, at: 0.1) == HoldWheel.KeyDown(consumed: true, effect: .pick(.right, WheelEntry(binding: .preset(.playPause)))),
-        "wheel: an arrow pressed before the wheel shows picks at once"
+        "wheel: it shows the moment the hold takes and would close 4 s after, an arrow picks its slot and closes it, and that key's release is swallowed but not the opener's"
     )
 
     for opener in [RemoteButton.menu, .ok] {
@@ -1461,12 +1453,10 @@ do {
 
     machine.open(full, opener: .menu, app: "app", at: 0)
     let empty = machine.keyDown(.left, at: 3)
-    let restarted = machine.nextDeadline
-    _ = machine.tick(at: 3.25)
     check(
-        empty == HoldWheel.KeyDown(consumed: true, effect: nil) && restarted == 3.25 &&
+        empty == HoldWheel.KeyDown(consumed: true, effect: nil) &&
             machine.nextDeadline == 7 && machine.tick(at: 6.9) == nil && machine.keyUp(.left),
-        "wheel: an empty slot is swallowed, the wheel stays open and its timers restart"
+        "wheel: an empty slot is swallowed, the wheel stays open and its idle close restarts"
     )
     check(
         machine.tick(at: 7) == .close(.idle) && machine.state == .closed && machine.nextDeadline == nil,
