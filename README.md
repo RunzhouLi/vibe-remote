@@ -73,6 +73,7 @@ Vibe Remote 的不同在于，它只为 Claude 做，并且把 Claude 这一侧�
 - **麦克风一键切换**：长按 TV 键或按 `⌃⌥M`，在遥控器和 Mac 自带麦克风之间切换系统默认输入。
 - **超过 60 秒接着说**：遥控器固件每段语音最长 60 秒。到点后屏幕会提示，再按一下语音键就能接着录。
 - **菜单栏看电量**：菜单里显示遥控器电量，电量低时标红。
+- **长按轮盘**：一个键的长按可以设成十字形轮盘，长按后用方向键和确定键在五个动作里选一个，按键不够用时不用再挤。详见 [规格](docs/HOLD_WHEEL.md)。
 - **一句话生成捷径**：很多应用操作没有快捷键。在某个应用的按键图层里，说出想让手势做什么，Vibe Remote 用本机 Magpie 或任意 OpenAI 兼容端点上的模型，根据这个应用的界面结构写出捷径，先框出要点的元素、试一次，不对就接着说哪里不对，满意再保存。详见 [规格](docs/VOICE_SHORTCUTS.md)。
 
 <p align="center">
@@ -241,7 +242,7 @@ BlackHole 可以用 `brew uninstall --cask blackhole-2ch` 卸载，或者按 [Bl
 ```
 
 ```bash
-gh release create v<版本号> dist/VibeRemote-macOS.zip dist/VibeRemote-macOS.zip.sha256 --notes-file release-notes/v<版本号>.md
+gh release create v<版本号> dist/VibeRemote-macOS.zip dist/VibeRemote-macOS.zip.sha256 dist/appcast.xml --title "Vibe Remote <版本号>" --notes-file release-notes/v<版本号>.md
 ```
 
 打包脚本要求工作区干净，会先跑测试，构建通用二进制，并检查签名证书是否和安装脚本里固定的一致。资产名不带版本号，这样 `releases/latest/download/VibeRemote-macOS.zip` 始终指向最新版。更换签名证书时，要同时更新两个脚本里的 `SIGNING_CERT`。
