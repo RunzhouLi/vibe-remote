@@ -64,6 +64,7 @@ final class AppSettings: ObservableObject {
         static let launchAtLoginEnabled = "launchAtLoginEnabled"
         static let soundEffectsEnabled = "soundEffectsEnabled"
         static let voiceTestPassed = "voiceTestPassed"
+        static let wheelHintShown = "wheelHintShown"
         static let voiceContinuationGrace = "voiceContinuationGrace"
         // Bumped when the Claude layer gains defaults; v2 moved side chat off Power.
         static let claudeActionsSeeded = "claudeActionsSeeded3"
@@ -101,6 +102,11 @@ final class AppSettings: ObservableObject {
     /// Set once the guided setup heard real speech from the remote.
     @Published var voiceTestPassed: Bool {
         didSet { defaults.set(voiceTestPassed, forKey: Keys.voiceTestPassed) }
+    }
+
+    /// Set once a hold wheel has shown its one-time 「按返回键取消」.
+    @Published var wheelHintShown: Bool {
+        didSet { defaults.set(wheelHintShown, forKey: Keys.wheelHintShown) }
     }
 
     /// How long a voice hold cut by the firmware at 60 s waits for a fresh press.
@@ -175,6 +181,7 @@ final class AppSettings: ObservableObject {
             ? true
             : defaults.bool(forKey: Keys.soundEffectsEnabled)
         voiceTestPassed = defaults.bool(forKey: Keys.voiceTestPassed)
+        wheelHintShown = defaults.bool(forKey: Keys.wheelHintShown)
         let storedGrace = defaults.double(forKey: Keys.voiceContinuationGrace)
         voiceContinuationGrace = VoiceContinuation.graceChoices.contains(storedGrace)
             ? storedGrace
