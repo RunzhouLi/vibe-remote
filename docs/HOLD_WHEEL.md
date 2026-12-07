@@ -31,6 +31,11 @@
 4. 按方向键执行对应槽位，按确定键执行中间槽位。选中的槽位高亮约 150 毫秒后轮盘关闭，然后执行动作。
 5. 按返回键、再按一次开启键，或 4 秒内不操作，轮盘关闭且不执行任何动作。
 
+两条细则：
+
+- **确定键永远选中间**：轮盘打开后确定键只表示中间槽位，开启键是确定键时也一样。「再按一次开启键取消」只适用于确定键以外的开启键；返回键任何时候都是取消。
+- **空槽位不关闭**：按到没有内容的方向或确定，这一下被吞掉，轮盘保持打开，空闲计时重新开始。
+
 设计要点：
 
 - **延迟显示**：熟练用户「长按菜单键、按右」一气呵成，轮盘根本不会出现；新用户停下来看时才显示。阈值 250 毫秒，与长按阈值分开设置。
@@ -56,9 +61,11 @@
 ```swift
 case wheel(Wheel)
 
+enum WheelSlot: String, Codable, CaseIterable { case up, down, left, right, center }
+
 struct Wheel: Codable, Equatable {
-    enum Slot: String, Codable, CaseIterable { case up, down, left, right, center }
-    var slots: [Slot: WheelEntry]
+    /// 存储为以槽位名为键的 JSON 对象；不认识的槽位丢弃。
+    var slots: [WheelSlot: WheelEntry]
 }
 
 struct WheelEntry: Codable, Equatable {
@@ -78,7 +85,7 @@ struct WheelEntry: Codable, Equatable {
 在 [HIDRemoteMonitor](../Sources/XiaomiRemoteBridgeMac/HIDRemoteMonitor.swift) 里新增与 `openSwitcher` 并列的 `openWheel` 状态：
 
 - 手势引擎触发 `.hold(开启键)`，绑定是 `.wheel` 时进入打开状态，并记下开启时的前台应用。
-- 开启键的松开、以及轮盘内按下的键，都由轮盘消费，不再交给手势引擎，也不触发按住重复。处理方式和 `switcherConsumed` 相同。
+- 轮盘内按下的键由轮盘消费，它们的松开也不再交给手势引擎，不触发按住重复。处理方式和 `switcherConsumed` 相同。开启键的松开照常交给手势引擎：它的长按已经触发，引擎只用这次松开结束这个键的手势，不会再执行任何动作；如果拦下它，开启键会一直停在已触发状态，之后再也按不出来。
 - 选中槽位后先关闭轮盘，再通过 `KeyboardInjector` 执行槽位的绑定，与正常按键使用同一条路径。
 - 以下任一情况发生时，轮盘立即关闭且不执行任何动作：前台应用变化、遥控器断开、辅助功能权限被撤销、进入 fail-close。
 - 日志：`HID WHEEL open <键>`、`HID WHEEL pick <槽位>`、`HID WHEEL cancel <原因>`，不记录槽位内容。
