@@ -84,6 +84,22 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         monitor.onToggleMicrophone = { [weak self] in
             self?.onToggleMicrophone?()
         }
+        monitor.frontmostApp = { [weak self] in self?.frontmostBundleID }
+        monitor.onWheel = { [weak self] effect in
+            guard let self else { return }
+            switch effect {
+            case let .show(wheel):
+                let hint = !self.settings.wheelHintShown
+                self.wheelOverlay.show(wheel, hint: hint)
+                // Heard from the couch without watching the screen: the hold took.
+                self.play(.ready)
+                if hint { self.settings.wheelHintShown = true }
+            case let .pick(slot, _):
+                self.wheelOverlay.pick(slot)
+            case .close:
+                self.wheelOverlay.hide()
+            }
+        }
         monitor.voiceContinuationGrace = { [weak self] in
             self?.settings.voiceContinuationGrace ?? VoiceContinuation.defaultGrace
         }
@@ -92,6 +108,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         }
         return monitor
     }()
+    private lazy var wheelOverlay = WheelOverlay()
     private var started = false
     private var terminationObserver: NSObjectProtocol?
     private lazy var audioDiagnosticsRefreshController = AudioDiagnosticsRefreshController {
@@ -203,6 +220,7 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             guard let self else { return }
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             self.frontmostBundleID = app?.bundleIdentifier
+            self.hidMonitor.frontmostAppChanged(to: self.frontmostBundleID)
             self.reconcileVoiceBinding()
         }
         syncFocusWatcher()

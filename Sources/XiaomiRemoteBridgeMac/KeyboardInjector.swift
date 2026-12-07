@@ -96,7 +96,8 @@ enum KeyboardInjector {
         switch binding {
         case let .preset(action): return send(action)
         case let .shortcut(chord): return send(chord, edge: nil)
-        case .hardwareFn: return true
+        // The HID monitor opens a wheel itself; there is nothing to send.
+        case .hardwareFn, .wheel: return true
         case .recipe, .builtinRecipe:
             guard let recipe = binding.recipe else { return true }
             run(recipe, shipped: binding.isShipped, then: nil)

@@ -78,6 +78,8 @@ final class HIDRemoteMonitor {
     private var switcherConsumed = Set<RemoteButton>()
     private var gestures = KeyGestureEngine()
     private var gestureDeadline: DispatchWorkItem?
+    private var holdWheel = HoldWheel()
+    private var wheelDeadline: DispatchWorkItem?
     private(set) var status = "按键映射未启用"
     var onStatus: ((String) -> Void)?
     /// Emits the RC003 microphone (F5) key edge for the voice-binding reconcile.
@@ -91,6 +93,10 @@ final class HIDRemoteMonitor {
     var voiceBindingAtKeyDown: (() -> ButtonBinding)?
     /// The live bindings for the frontmost app, read when a gesture starts.
     var layerAtGestureStart: (() -> [KeyTrigger: ButtonBinding])?
+    /// The frontmost app's bundle ID, read when a wheel opens.
+    var frontmostApp: (() -> String?)?
+    /// What the open wheel did, for its overlay.
+    var onWheel: ((HoldWheel.Effect) -> Void)?
     /// A gesture bound to 「切换麦克风」 fired.
     var onToggleMicrophone: (() -> Void)?
     var onVoiceContinuation: ((VoiceContinuation.Event) -> Void)?
@@ -201,6 +207,7 @@ final class HIDRemoteMonitor {
         activeUsages.removeAll()
         releaseHeldVoiceChord()
         closeSwitcher()
+        apply(holdWheel.cancel(.stopped))
         forceReleaseVoiceKey()
         eventSuppressor.stop()
         if let activeDevice {
@@ -299,6 +306,7 @@ final class HIDRemoteMonitor {
         repeatTimers.values.forEach { $0.cancel() }
         repeatTimers.removeAll()
         resetGestures()
+        apply(holdWheel.cancel(.deviceGone))
         updateStatus("RC003 按键设备已断开")
         AppLogger.shared.write("HID DISCONNECTED")
         // The manager stays open and keeps watching for the RC003 to return, so
@@ -342,7 +350,7 @@ final class HIDRemoteMonitor {
                 eventSuppressor.arm(button: button, edge: .up)
             }
             repeatTimers.removeValue(forKey: usage)?.cancel()
-            if switcherConsumed.remove(button) != nil { continue }
+            if switcherConsumed.remove(button) != nil || holdWheel.keyUp(button) { continue }
             guard button == .microphone else {
                 guard perform(gestures.keyUp(button, at: now)) else { return }
                 continue
@@ -370,6 +378,9 @@ final class HIDRemoteMonitor {
             if !activeDeviceIsSeized {
                 eventSuppressor.arm(button: button, edge: .down)
             }
+            let wheelKey = holdWheel.keyDown(button, at: now)
+            guard apply(wheelKey.effect) else { return }
+            if wheelKey.consumed { continue }
             if let open = openSwitcher {
                 if let command = SwitcherCommand(button, in: open.switcher) {
                     switcherConsumed.insert(button)
@@ -414,21 +425,9 @@ final class HIDRemoteMonitor {
     /// for lost Accessibility.
     private func perform(_ firings: [KeyGestureEngine.Firing]) -> Bool {
         for firing in firings {
-            if firing.binding == .preset(.toggleMicrophone) {
-                onToggleMicrophone?()
-            } else if let switcher = firing.binding.heldSwitcher {
-                guard KeyboardInjector.isAccessibilityTrusted else {
-                    failForLostAccessibility()
-                    return false
-                }
-                // Steps before a recipe's switcher run first; the switcher opens once they finish.
-                if let recipe = firing.binding.recipe, recipe.steps.count > 1 {
-                    KeyboardInjector.run(recipe, shipped: firing.binding.isShipped) { [weak self] in self?.openSwitcher($0) }
-                } else {
-                    openSwitcher(switcher)
-                }
-            } else if !KeyboardInjector.send(firing.binding) {
-                failForLostAccessibility()
+            if case let .wheel(wheel) = firing.binding, case let .hold(opener) = firing.trigger {
+                openWheel(wheel, opener: opener)
+            } else if !execute(firing.binding) {
                 return false
             }
             if firing.canRepeat, case let .tap(button) = firing.trigger {
@@ -439,6 +438,80 @@ final class HIDRemoteMonitor {
             )
         }
         return true
+    }
+
+    /// Runs one binding, a gesture's or a wheel slot's. Returns `false` after
+    /// stopping for lost Accessibility.
+    private func execute(_ binding: ButtonBinding) -> Bool {
+        if binding == .preset(.toggleMicrophone) {
+            onToggleMicrophone?()
+            return true
+        }
+        guard let switcher = binding.heldSwitcher else {
+            guard KeyboardInjector.send(binding) else {
+                failForLostAccessibility()
+                return false
+            }
+            return true
+        }
+        guard KeyboardInjector.isAccessibilityTrusted else {
+            failForLostAccessibility()
+            return false
+        }
+        // Steps before a recipe's switcher run first; the switcher opens once they finish.
+        if let recipe = binding.recipe, recipe.steps.count > 1 {
+            KeyboardInjector.run(recipe, shipped: binding.isShipped) { [weak self] in self?.openSwitcher($0) }
+        } else {
+            openSwitcher(switcher)
+        }
+        return true
+    }
+
+    private func openWheel(_ wheel: Wheel, opener: RemoteButton) {
+        AppLogger.shared.write("HID WHEEL open \(opener.rawValue)")
+        apply(holdWheel.open(wheel, opener: opener, app: frontmostApp?(), at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    /// A wheel opened over one app closes when another comes to the front.
+    func frontmostAppChanged(to bundleID: String?) {
+        apply(holdWheel.frontmostAppChanged(to: bundleID))
+    }
+
+    /// Acts on what the wheel did and re-arms its deadline. A pick runs its
+    /// binding after the wheel has closed. Returns `false` after stopping for
+    /// lost Accessibility.
+    @discardableResult
+    private func apply(_ effect: HoldWheel.Effect?) -> Bool {
+        scheduleWheelDeadline()
+        guard let effect else { return true }
+        onWheel?(effect)
+        switch effect {
+        case .show:
+            return true
+        case let .close(reason):
+            AppLogger.shared.write("HID WHEEL cancel \(reason.rawValue)")
+            return true
+        case let .pick(slot, entry):
+            AppLogger.shared.write("HID WHEEL pick \(slot.rawValue)")
+            return execute(entry.binding)
+        }
+    }
+
+    private func scheduleWheelDeadline() {
+        wheelDeadline?.cancel()
+        wheelDeadline = nil
+        guard let deadline = holdWheel.nextDeadline else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard self.runtimePermissionsAreValid() else {
+                self.releaseForRevokedPermissions()
+                return
+            }
+            self.apply(self.holdWheel.tick(at: ProcessInfo.processInfo.systemUptime))
+        }
+        wheelDeadline = work
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func openSwitcher(_ switcher: HeldSwitcher) {
@@ -494,6 +567,7 @@ final class HIDRemoteMonitor {
     }
 
     private func failForLostAccessibility() {
+        apply(holdWheel.cancel(.permission))
         stop()
         updateStatus("辅助功能权限已失效；已释放遥控器")
     }
@@ -569,6 +643,7 @@ final class HIDRemoteMonitor {
     }
 
     private func releaseForRevokedPermissions() {
+        apply(holdWheel.cancel(.permission))
         stop()
         updateStatus("系统权限已失效；已释放遥控器")
         AppLogger.shared.write("HID RELEASED permission_revoked")

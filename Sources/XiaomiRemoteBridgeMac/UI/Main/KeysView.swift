@@ -18,6 +18,8 @@ struct KeysView: View {
     @State private var dropTarget: KeyTrigger?
     /// The gesture a voice shortcut is being written for, and the recipe being reworked.
     @State private var composing: Composing?
+    /// The hold whose wheel is being edited.
+    @State private var wheelEditing: KeyTrigger?
     /// `nil` edits the layer for all apps.
     @State private var layerApp: String?
 
@@ -53,14 +55,10 @@ struct KeysView: View {
             // A second sheet on the same view as the recorder's would never show on macOS 11.
             .sheet(item: $composing) { composing in
                 ShortcutComposerView(
-                    composer: ShortcutComposer(
-                        app: composing.app,
-                        appName: AppIdentity(bundleID: composing.app).name,
-                        gesture: composing.trigger.displayName,
-                        voiceKey: composing.trigger == .tap(.microphone),
-                        settings: settings,
-                        editing: composing.editing
-                    ),
+                    app: composing.app,
+                    gesture: composing.trigger.displayName,
+                    voiceKey: composing.trigger == .tap(.microphone),
+                    editing: composing.editing,
                     settings: settings,
                     onSave: { model.setBinding(.recipe($0), for: composing.trigger, app: composing.app) },
                     onClose: { self.composing = nil }
@@ -78,6 +76,11 @@ struct KeysView: View {
                 HoldButton(title: "恢复默认") {
                     model.resetBindings(app: layerApp)
                     model.play(.success)
+                }
+            }
+            .sheet(item: $wheelEditing) { trigger in
+                WheelEditorView(model: model, settings: settings, trigger: trigger, app: layerApp) {
+                    wheelEditing = nil
                 }
             }
         }
@@ -178,6 +181,10 @@ struct KeysView: View {
 
     private func cell(_ trigger: KeyTrigger) -> some View {
         Button {
+            if case .wheel? = shownBinding(trigger) {
+                wheelEditing = trigger
+                return
+            }
             selected = trigger.button
             // Blocks until the menu closes.
             PointerMenu.show(menu(for: trigger))
@@ -214,6 +221,11 @@ struct KeysView: View {
     private func swapBindings(_ target: KeyTrigger, _ source: KeyTrigger) {
         let moved = shownBinding(source)
         let displaced = shownBinding(target)
+        let fits = { (binding: ButtonBinding?, trigger: KeyTrigger) in
+            guard case .wheel? = binding else { return true }
+            return trigger.canBeWheel
+        }
+        guard fits(moved, target), fits(displaced, source) else { return }
         [(target, moved), (source, displaced)].forEach { trigger, binding in
             let global = settings.binding(for: trigger, app: nil)
             if let app = layerApp, binding == (global?.isDisabled == true ? nil : global) {
@@ -284,9 +296,14 @@ struct KeysView: View {
             if override != nil {
                 OverrideDot()
             }
-            Text(shown?.displayName ?? "—")
-                .foregroundColor(shown == nil ? Palette.muted.opacity(0.5) : inherited ? Palette.muted : Palette.ink)
+            if case let .wheel(wheel)? = shown {
+                Image(systemName: "dpad")
+                Text("\(wheel.slots.count)")
+            } else {
+                Text(shown?.displayName ?? "—")
+            }
         }
+        .foregroundColor(shown == nil ? Palette.muted.opacity(0.5) : inherited ? Palette.muted : Palette.ink)
     }
 
     private func bindingHelp(_ trigger: KeyTrigger) -> String {
@@ -310,57 +327,40 @@ struct KeysView: View {
         }
     }
 
-    /// The same choices for every trigger: the presets, recording a shortcut,
-    /// and in an app layer, following the global binding again.
+    /// The same choices for every trigger, plus turning a hold into a wheel
+    /// and, in an app layer, following the global binding again.
     private func menu(for trigger: KeyTrigger) -> [[PointerMenu.Item]] {
         let current = settings.binding(for: trigger, app: layerApp)
-        let item = { (title: String, binding: ButtonBinding) in
-            PointerMenu.Item(title: title, isOn: current == binding) {
-                model.setBinding(binding, for: trigger, app: layerApp)
+        let set = { (binding: ButtonBinding) in model.setBinding(binding, for: trigger, app: layerApp) }
+        let leading = trigger == .tap(.microphone)
+            ? [ButtonBinding.hardwareFn, .preset(.disabled)].map { binding in
+                PointerMenu.Item(title: binding.isDisabled ? "无动作" : binding.displayName, isOn: current == binding) { set(binding) }
             }
-        }
-        let actions = trigger == .tap(.microphone)
-            ? [item(ButtonBinding.hardwareFn.displayName, .hardwareFn), item("无动作", .preset(.disabled))]
-            : [PointerMenu.Item(title: "无动作", isOn: current?.isDisabled ?? true) { clear(trigger) }] +
-            ButtonAction.allCases.filter { $0 != .disabled }.map { item($0.displayName, .preset($0)) }
-        let shipped = BuiltinRecipes.all.map { entry in
-            item("\(AppIdentity(bundleID: entry.recipe.app).name)：\(entry.recipe.name)", .builtinRecipe(entry.id))
-        }
-        let sections = [actions, shipped, [PointerMenu.Item(title: "录制快捷键…") { recording = trigger }]]
-        guard let app = layerApp else { return sections }
-        return sections + [voiceShortcuts(for: trigger, app: app, current: current, item: item), [
+            : [PointerMenu.Item(title: "无动作", isOn: current?.isDisabled ?? true) { clear(trigger) }]
+        let sections = BindingMenu.sections(
+            leading: leading,
+            presets: trigger != .tap(.microphone),
+            current: current,
+            app: layerApp,
+            settings: settings,
+            set: set,
+            record: { recording = trigger },
+            compose: { editing in composing = layerApp.map { Composing(trigger: trigger, app: $0, editing: editing) } }
+        )
+        let wheel = trigger.canBeWheel ? [[PointerMenu.Item(title: "设为轮盘…") { makeWheel(trigger) }]] : []
+        guard let app = layerApp else { return sections + wheel }
+        return sections + wheel + [[
             PointerMenu.Item(title: "和所有应用一样", isOn: settings.bindingLayers.appOverrides[app]?[trigger] == nil) {
                 model.clearBinding(for: trigger, app: app)
             },
         ]]
     }
 
-    /// Voice shortcuts work inside one app, so only an app layer offers them:
-    /// writing a new one, reusing one this app already has, or reworking the current one.
-    private func voiceShortcuts(
-        for trigger: KeyTrigger,
-        app: String,
-        current: ButtonBinding?,
-        item: (String, ButtonBinding) -> PointerMenu.Item
-    ) -> [PointerMenu.Item] {
-        let saved = (settings.bindingLayers.appOverrides[app] ?? [:]).values.compactMap { binding -> Recipe? in
-            guard case let .recipe(recipe) = binding else { return nil }
-            return recipe
-        }
-        let unique = saved.reduce(into: [Recipe]()) { list, recipe in
-            if !list.contains(where: { $0.id == recipe.id }) { list.append(recipe) }
-        }
-        // A shipped recipe is read-only: reworking it starts the user's own copy.
-        let rework: [PointerMenu.Item] = {
-            guard let recipe = current?.recipe, recipe.app == app else { return [] }
-            let title = current?.isShipped == true ? "复制「\(recipe.name)」为我的捷径…" : "重新调试「\(recipe.name)」…"
-            return [PointerMenu.Item(title: title) {
-                composing = Composing(trigger: trigger, app: app, editing: recipe)
-            }]
-        }()
-        return [PointerMenu.Item(title: "用一句话生成捷径…") { composing = Composing(trigger: trigger, app: app, editing: nil) }]
-            + rework
-            + unique.sorted { $0.name < $1.name }.map { item("捷径：\($0.name)", .recipe($0)) }
+    /// What the hold did moves to the wheel's center, so nothing is lost.
+    private func makeWheel(_ trigger: KeyTrigger) {
+        let center = shownBinding(trigger).map { [WheelSlot.center: WheelEntry(binding: $0)] } ?? [:]
+        model.setBinding(.wheel(Wheel(slots: center)), for: trigger, app: layerApp)
+        wheelEditing = trigger
     }
 
     /// Switches `trigger` off. A gesture in the global layer is removed; in an app
@@ -476,6 +476,67 @@ private struct Movable: ViewModifier {
     }
 }
 
+/// The choices a binding cell offers, for a key's gesture or a wheel's slot:
+/// `leading`, the presets, the shipped recipes, recording a shortcut, and in an
+/// app layer its voice shortcuts. `allows` drops what the target cannot hold.
+enum BindingMenu {
+    static func sections(
+        leading: [PointerMenu.Item],
+        presets: Bool,
+        current: ButtonBinding?,
+        app: String?,
+        settings: AppSettings,
+        allows: (ButtonBinding) -> Bool = { _ in true },
+        set: @escaping (ButtonBinding) -> Void,
+        record: @escaping () -> Void,
+        compose: @escaping (Recipe?) -> Void
+    ) -> [[PointerMenu.Item]] {
+        let item = { (title: String, binding: ButtonBinding) in
+            PointerMenu.Item(title: title, isOn: current == binding) { set(binding) }
+        }
+        let actions = leading + (presets ? ButtonAction.allCases.filter { $0 != .disabled }.map { item($0.displayName, .preset($0)) } : [])
+        let shipped = BuiltinRecipes.all.filter { allows(.builtinRecipe($0.id)) }.map { entry in
+            item("\(AppIdentity(bundleID: entry.recipe.app).name)：\(entry.recipe.name)", .builtinRecipe(entry.id))
+        }
+        let sections = [actions, shipped, [PointerMenu.Item(title: "录制快捷键…", run: record)]]
+        guard let app else { return sections }
+        return sections + [voiceShortcuts(app: app, current: current, settings: settings, allows: allows, item: item, compose: compose)]
+    }
+
+    /// Voice shortcuts work inside one app, so only an app layer offers them:
+    /// writing a new one, reusing one this app already has, or reworking the current one.
+    private static func voiceShortcuts(
+        app: String,
+        current: ButtonBinding?,
+        settings: AppSettings,
+        allows: (ButtonBinding) -> Bool,
+        item: (String, ButtonBinding) -> PointerMenu.Item,
+        compose: @escaping (Recipe?) -> Void
+    ) -> [PointerMenu.Item] {
+        // Recipes saved in this app's wheels count too.
+        let saved = (settings.bindingLayers.appOverrides[app] ?? [:]).values.flatMap { binding -> [ButtonBinding] in
+            guard case let .wheel(wheel) = binding else { return [binding] }
+            return wheel.slots.values.map(\.binding)
+        }
+        .compactMap { binding -> Recipe? in
+            guard case let .recipe(recipe) = binding, allows(binding) else { return nil }
+            return recipe
+        }
+        let unique = saved.reduce(into: [Recipe]()) { list, recipe in
+            if !list.contains(where: { $0.id == recipe.id }) { list.append(recipe) }
+        }
+        // A shipped recipe is read-only: reworking it starts the user's own copy.
+        let rework: [PointerMenu.Item] = {
+            guard let recipe = current?.recipe, recipe.app == app else { return [] }
+            let title = current?.isShipped == true ? "复制「\(recipe.name)」为我的捷径…" : "重新调试「\(recipe.name)」…"
+            return [PointerMenu.Item(title: title) { compose(recipe) }]
+        }()
+        return [PointerMenu.Item(title: "用一句话生成捷径…") { compose(nil) }]
+            + rework
+            + unique.sorted { $0.name < $1.name }.map { item("捷径：\($0.name)", .recipe($0)) }
+    }
+}
+
 private enum KeyAnchor: Hashable {
     case photo
     case card(RemoteButton)
@@ -506,7 +567,7 @@ private struct OverrideDot: View {
     }
 }
 
-private struct AppIdentity: Identifiable {
+struct AppIdentity: Identifiable {
     let id: String
     let name: String
     let icon: NSImage?
