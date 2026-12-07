@@ -706,7 +706,8 @@ resources:
 
 - Cua Driver 不随 Vibe Remote 打包。没有安装时，`script` 步骤失败，屏幕提示安装方法：`brew install --cask cuadriver`。
 - 进程启动方式：`open -n -g /Applications/CuaDriver.app --args serve --socket <路径> --permission-mode bounded --capability-manifest <路径> --approve-capability-manifest --no-overlay`。通过 App 包启动，辅助功能和屏幕录制权限归属 CuaDriver.app，Vibe Remote 不需要新增授权。
-- socket、pid 文件和清单放在 `~/Library/Application Support/Vibe Remote/cua/<bundle id>/`，按需启动：第一次运行这个应用的脚本时才启动。
+- socket、pid 文件和清单放在 `~/Library/Caches/VibeRemote/cua/<hash>.sock`、`.pid`、`.yaml`，`<hash>` 是 bundle id 的 SHA-256 前 8 位十六进制：Unix socket 路径只能约 104 字节，bundle id 原样放进路径会超长。按需启动：本次运行里第一次执行这个应用的脚本时，先停掉同一 socket 上的旧进程，再写清单、启动。
+- 脚本前面由 Vibe Remote 加的那一行占第 1 行，所以报错行号减 1 后再显示；`max_calls` 也为这一行多给 1 次。
 - 每次执行通过 `cua-driver call --socket <路径> run_script` 调用。
 - 生命周期：清单到期（`expires_after` 8 小时，或空闲 `idle_timeout` 30 分钟）后，进程不退出，但每次调用都返回 `capability manifest expired`（实测）。收到这个错误，或 socket 连不上时，用 `cua-driver stop --socket <路径>` 停掉旧进程，重新启动，再重试一次；仍失败就让这一步失败。Vibe Remote 退出时停掉自己启动的全部进程。
 

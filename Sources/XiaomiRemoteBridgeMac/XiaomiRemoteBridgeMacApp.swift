@@ -71,6 +71,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
 
     func applicationWillTerminate(_ notification: Notification) {
         model.stop()
+        CuaScriptHost.shared.stopAll()
         terminationSignalSources.forEach { $0.cancel() }
         terminationSignalSources.removeAll()
     }
