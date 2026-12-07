@@ -75,6 +75,7 @@ What sets Vibe Remote apart is that it is built only for Claude, and goes deep o
 - **One-press mic switching**: long-press TV or press `⌃⌥M` to toggle the system default input between the remote and the Mac's built-in mic.
 - **Keep talking past 60 seconds**: the remote's firmware caps each voice clip at 60 seconds. When it hits the limit an on-screen prompt appears; press the voice button again to keep recording.
 - **Battery in the menu bar**: the menu shows the remote's battery level, in red when it's low.
+- **Hold wheel**: set a key's long press to a cross-shaped wheel, then pick one of five actions with the arrows and OK, so a few keys go further. See the [spec](docs/HOLD_WHEEL.md).
 - **Shortcut from a sentence**: many app actions have no keyboard shortcut. In an app's key layer, say what you want a gesture to do, and Vibe Remote uses a model on local Magpie or any OpenAI-compatible endpoint to write a shortcut from that app's UI structure. It highlights the element it will click and tries it once; if it's wrong, say what's off and it tries again; save it when you're happy. See the [spec](docs/VOICE_SHORTCUTS.md).
 
 <p align="center">
@@ -248,7 +249,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/
 ```
 
 ```bash
-gh release create v<version> dist/VibeRemote-macOS.zip dist/VibeRemote-macOS.zip.sha256 --notes-file release-notes/v<version>.md
+gh release create v<version> dist/VibeRemote-macOS.zip dist/VibeRemote-macOS.zip.sha256 dist/appcast.xml --title "Vibe Remote <version>" --notes-file release-notes/v<version>.md
 ```
 
 The packaging script requires a clean working tree. It runs the tests first, builds a universal binary, and checks that the signing certificate matches the one pinned in the install script. Asset names carry no version number, so `releases/latest/download/VibeRemote-macOS.zip` always points to the latest release. When you change the signing certificate, update `SIGNING_CERT` in both scripts.
