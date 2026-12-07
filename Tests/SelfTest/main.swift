@@ -1362,6 +1362,161 @@ do {
     )
 }
 
+// MARK: Hold wheel
+
+do {
+    let escape = ButtonBinding.preset(.escape)
+    let talk = Recipe(app: "com.example.Editor", name: "talk", steps: [.pressToTalk])
+    let wheel = Wheel(slots: [
+        .up: WheelEntry(binding: escape, label: "  退出很长很长很长的名字  "),
+        .center: WheelEntry(binding: .builtinRecipe("claude.modelMenu")),
+    ])
+    let encoded = try JSONEncoder().encode(ButtonBinding.wheel(wheel))
+    let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+    let slots = object?["wheel"] as? [String: Any]
+    let roundTrip = try JSONDecoder().decode(ButtonBinding.self, from: encoded)
+    check(
+        object?["type"] as? String == "wheel" && Set(slots?.keys.map { $0 } ?? []) == ["up", "center"] &&
+            roundTrip == .wheel(wheel) &&
+            wheel.slots[.up]?.label == "退出很长很长很长" && WheelEntry(binding: escape, label: "  ").label == nil &&
+            wheel.slots[.up]?.title == "退出很长很长很长" && wheel.slots[.center]?.title == ButtonBinding.builtinRecipe("claude.modelMenu").displayName,
+        "wheel: a wheel binding round-trips with its slots stored as an object, and labels are trimmed to 8 characters"
+    )
+
+    let stored = try JSONDecoder().decode(ButtonBinding.self, from: Data(#"""
+    {"type":"wheel","wheel":{
+      "up":{"binding":{"type":"preset","action":"escape"}},
+      "down":{"binding":{"type":"hardwareFn"}},
+      "left":{"binding":{"type":"wheel","wheel":{}}},
+      "right":{"binding":{"type":"recipe","recipe":\#(String(decoding: try JSONEncoder().encode(talk), as: UTF8.self))}},
+      "diagonal":{"binding":{"type":"preset","action":"escape"}}
+    }}
+    """#.utf8))
+    check(
+        stored == .wheel(Wheel(slots: [.up: WheelEntry(binding: escape)])) &&
+            !Wheel.allows(.hardwareFn) && !Wheel.allows(.wheel(Wheel())) && !Wheel.allows(.recipe(talk)) &&
+            Wheel.allows(.builtinRecipe("claude.recentSessions")) && Wheel.allows(.preset(.toggleMicrophone)),
+        "wheel: Fn, a wheel, a press-to-talk recipe and unknown slots are dropped from a stored wheel"
+    )
+
+    let layers = try JSONDecoder().decode(ButtonBindingLayers.self, from: Data(#"""
+    {"global":{"hold:menu":{"type":"wheel","wheel":{}},"tap:menu":{"type":"wheel","wheel":{}},"doubleTap:ok":{"type":"wheel","wheel":{}}},
+     "apps":{"com.example.Editor":{"hold:up":{"type":"wheel","wheel":{}},"hold:ok":{"type":"wheel","wheel":{}}}}}
+    """#.utf8))
+    check(
+        layers.global == [.hold(.menu): .wheel(Wheel())] &&
+            layers.appOverrides == ["com.example.Editor": [.hold(.ok): .wheel(Wheel())]] &&
+            RemoteButton.allCases.filter(\.canOpenWheel) == [.ok, .back, .volumeUp, .home, .volumeDown, .menu, .tv],
+        "wheel: only holding an opener keeps a stored wheel; taps, double taps and arrows drop it"
+    )
+
+    // The machine, with an injected clock.
+    let full = Wheel(slots: [
+        .up: WheelEntry(binding: escape),
+        .right: WheelEntry(binding: .preset(.playPause)),
+        .center: WheelEntry(binding: .preset(.returnKey)),
+    ])
+    var machine = HoldWheel()
+    machine.open(full, opener: .menu, app: "app", at: 10)
+    let showDeadline = machine.nextDeadline
+    let early = machine.tick(at: 10.2)
+    let shown = machine.tick(at: 10.25)
+    let idleDeadline = machine.nextDeadline
+    let pick = machine.keyDown(.right, at: 10.5)
+    check(
+        showDeadline == 10.25 && early == nil && shown == .show(full) && idleDeadline == 14 &&
+            pick == HoldWheel.KeyDown(consumed: true, effect: .pick(.right, WheelEntry(binding: .preset(.playPause)))) &&
+            machine.state == .closed && machine.nextDeadline == nil &&
+            machine.keyUp(.right) && !machine.keyUp(.right) && !machine.keyUp(.menu),
+        "wheel: it shows 0.25 s after opening and would close 4 s after, an arrow picks its slot and closes it, and that key's release is swallowed but not the opener's"
+    )
+
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    check(
+        machine.keyDown(.right, at: 0.1) == HoldWheel.KeyDown(consumed: true, effect: .pick(.right, WheelEntry(binding: .preset(.playPause)))),
+        "wheel: an arrow pressed before the wheel shows picks at once"
+    )
+
+    for opener in [RemoteButton.menu, .ok] {
+        machine.open(full, opener: opener, app: "app", at: 0)
+        check(
+            machine.keyDown(.ok, at: 1) == HoldWheel.KeyDown(consumed: true, effect: .pick(.center, WheelEntry(binding: .preset(.returnKey)))),
+            "wheel: OK picks the center when \(opener.rawValue) opened the wheel"
+        )
+        _ = machine.keyUp(.ok)
+    }
+
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    let empty = machine.keyDown(.left, at: 3)
+    let restarted = machine.nextDeadline
+    _ = machine.tick(at: 3.25)
+    check(
+        empty == HoldWheel.KeyDown(consumed: true, effect: nil) && restarted == 3.25 &&
+            machine.nextDeadline == 7 && machine.tick(at: 6.9) == nil && machine.keyUp(.left),
+        "wheel: an empty slot is swallowed, the wheel stays open and its timers restart"
+    )
+    check(
+        machine.tick(at: 7) == .close(.idle) && machine.state == .closed && machine.nextDeadline == nil,
+        "wheel: 4 s without a key closes it and picks nothing"
+    )
+
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    check(
+        machine.keyDown(.back, at: 1) == HoldWheel.KeyDown(consumed: true, effect: .close(.back)) && machine.keyUp(.back),
+        "wheel: Back cancels it and its release is swallowed"
+    )
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    check(
+        machine.keyDown(.menu, at: 1) == HoldWheel.KeyDown(consumed: true, effect: .close(.opener)) && machine.keyUp(.menu),
+        "wheel: pressing the opener again cancels it"
+    )
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    check(
+        machine.keyDown(.microphone, at: 1) == HoldWheel.KeyDown(consumed: false, effect: .close(.voice)) &&
+            !machine.keyUp(.microphone),
+        "wheel: the voice key closes it and goes on to talk"
+    )
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    check(
+        machine.keyDown(.volumeUp, at: 1) == HoldWheel.KeyDown(consumed: false, effect: .close(.otherKey)) &&
+            !machine.keyUp(.volumeUp) && machine.keyDown(.volumeUp, at: 2) == HoldWheel.KeyDown(consumed: false, effect: nil),
+        "wheel: a key outside it closes it and then does its usual job"
+    )
+
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    check(
+        machine.frontmostAppChanged(to: "app") == nil &&
+            machine.frontmostAppChanged(to: "other") == .close(.appChanged) && machine.state == .closed &&
+            machine.cancel(.stopped) == nil,
+        "wheel: switching to another app cancels it; cancelling a closed wheel does nothing"
+    )
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    _ = machine.keyDown(.left, at: 1)
+    check(
+        machine.cancel(.deviceGone) == .close(.deviceGone) && machine.keyUp(.left) &&
+            machine.keyDown(.left, at: 5) == HoldWheel.KeyDown(consumed: false, effect: nil),
+        "wheel: an outside cancel still swallows a key held inside it"
+    )
+    machine.open(full, opener: .menu, app: "app", at: 0)
+    _ = machine.keyDown(.left, at: 1)
+    _ = machine.cancel(.deviceGone)
+    _ = machine.keyDown(.left, at: 5)
+    check(!machine.keyUp(.left), "wheel: a fresh press after a lost release is not swallowed")
+
+    // The opener's release goes to the gesture engine, whose hold already fired.
+    var engine = KeyGestureEngine()
+    let layer: [KeyTrigger: ButtonBinding] = [.hold(.menu): .wheel(full), .tap(.menu): escape]
+    _ = engine.keyDown(.menu, at: 0) { layer }
+    let opened = engine.tick(at: KeyGestureEngine.holdThreshold)
+    check(
+        opened.map(\.binding) == [.wheel(full)] && engine.keyUp(.menu, at: 1) == [] &&
+            engine.keyDown(.menu, at: 2) { layer } == [] && engine.keyUp(.menu, at: 2.1).map(\.binding) == [escape],
+        "wheel: the opener's release settles its spent hold, so the key works again"
+    )
+} catch {
+    check(false, "wheel: \(error)")
+}
+
 // MARK: RC003 HID device lifecycle / presence / generation (round 4)
 //
 // The `RemoteDeviceLifecycle` type drives `HIDRemoteMonitor`, so these deterministic checks exercise the real

@@ -39,6 +39,9 @@ enum RemoteButton: String, CaseIterable, Codable, Identifiable {
     /// the microphone is voice, so neither can carry a hold gesture.
     var canHold: Bool { self != .power && self != .microphone }
 
+    /// The arrows pick inside a wheel, so only the other long-pressable keys open one.
+    var canOpenWheel: Bool { canHold && ![.up, .down, .left, .right].contains(self) }
+
     var displayName: String {
         switch self {
         case .microphone: return "语音键"
@@ -175,9 +178,11 @@ enum ButtonBinding: Codable, Equatable {
     case recipe(Recipe)
     /// A recipe shipped with the app, by id, so app updates fix it in place.
     case builtinRecipe(String)
+    /// Up to five bindings picked with the arrows and OK; see docs/HOLD_WHEEL.md.
+    case wheel(Wheel)
 
-    private enum CodingKeys: String, CodingKey { case type, action, chord, recipe, id }
-    private enum Kind: String, Codable { case preset, shortcut, hardwareFn, recipe, builtinRecipe }
+    private enum CodingKeys: String, CodingKey { case type, action, chord, recipe, id, wheel }
+    private enum Kind: String, Codable { case preset, shortcut, hardwareFn, recipe, builtinRecipe, wheel }
 
     /// The Claude actions that became shipped recipes, by their old stored names.
     private static let retiredClaudeActions = [
@@ -210,6 +215,8 @@ enum ButtonBinding: Codable, Equatable {
             self = .recipe(try container.decode(Recipe.self, forKey: .recipe))
         case .builtinRecipe:
             self = .builtinRecipe(try container.decode(String.self, forKey: .id))
+        case .wheel:
+            self = .wheel(try container.decode(Wheel.self, forKey: .wheel))
         }
     }
 
@@ -230,6 +237,9 @@ enum ButtonBinding: Codable, Equatable {
         case let .builtinRecipe(id):
             try container.encode(Kind.builtinRecipe, forKey: .type)
             try container.encode(id, forKey: .id)
+        case let .wheel(wheel):
+            try container.encode(Kind.wheel, forKey: .type)
+            try container.encode(wheel, forKey: .wheel)
         }
     }
 
@@ -240,6 +250,7 @@ enum ButtonBinding: Codable, Equatable {
         case .hardwareFn: return "按住说话"
         case let .recipe(recipe): return recipe.name
         case let .builtinRecipe(id): return BuiltinRecipes.recipe(id)?.name ?? "内置捷径不可用"
+        case let .wheel(wheel): return "轮盘（\(wheel.slots.count) 项）"
         }
     }
 
@@ -272,6 +283,78 @@ enum ButtonBinding: Codable, Equatable {
     }
 }
 
+enum WheelSlot: String, Codable, CaseIterable {
+    case up, down, left, right, center
+
+    /// The arrows pick their own slot and OK the center, even when OK opened the wheel.
+    init?(_ button: RemoteButton) {
+        switch button {
+        case .up: self = .up
+        case .down: self = .down
+        case .left: self = .left
+        case .right: self = .right
+        case .ok: self = .center
+        default: return nil
+        }
+    }
+}
+
+struct WheelEntry: Codable, Equatable {
+    static let maxLabel = 8
+
+    var binding: ButtonBinding
+    /// A short name shown in place of the binding's own; trimmed, at most
+    /// `maxLabel` characters, and `nil` rather than empty.
+    var label: String?
+
+    init(binding: ButtonBinding, label: String? = nil) {
+        self.binding = binding
+        let trimmed = String((label ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxLabel))
+        self.label = trimmed.isEmpty ? nil : trimmed
+    }
+
+    private enum CodingKeys: String, CodingKey { case binding, label }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            binding: try container.decode(ButtonBinding.self, forKey: .binding),
+            label: try container.decodeIfPresent(String.self, forKey: .label)
+        )
+    }
+
+    var title: String { label ?? binding.displayName }
+}
+
+struct Wheel: Codable, Equatable {
+    var slots: [WheelSlot: WheelEntry]
+
+    init(slots: [WheelSlot: WheelEntry] = [:]) {
+        self.slots = slots.filter { Self.allows($0.value.binding) }
+    }
+
+    /// What a slot may hold: nothing that needs a key held down, and no wheel in a wheel.
+    static func allows(_ binding: ButtonBinding) -> Bool {
+        switch binding {
+        case .wheel, .hardwareFn: return false
+        default: return binding.recipe.map { !Recipe.mentionsTalk($0.steps) } ?? true
+        }
+    }
+
+    /// Stored as an object keyed by slot name. Slots this build does not know and
+    /// entries no slot may hold are dropped.
+    init(from decoder: Decoder) throws {
+        let raw = try [String: WheelEntry](from: decoder)
+        self.init(slots: Dictionary(uniqueKeysWithValues: raw.compactMap { key, entry in
+            WheelSlot(rawValue: key).map { ($0, entry) }
+        }))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try Dictionary(uniqueKeysWithValues: slots.map { ($0.key.rawValue, $0.value) }).encode(to: encoder)
+    }
+}
+
 enum KeyTrigger: Hashable {
     case tap(RemoteButton)
     case hold(RemoteButton)
@@ -294,6 +377,12 @@ enum KeyTrigger: Hashable {
     /// Chinese typography puts a space before a Latin-led name: 长按 TV 键.
     private static func spaced(_ name: String) -> String {
         name.first?.isASCII == true ? " \(name)" : name
+    }
+
+    /// Only holding a key that may open a wheel can be bound to one.
+    var canBeWheel: Bool {
+        guard case let .hold(button) = self else { return false }
+        return button.canOpenWheel
     }
 
     var storageKey: String {
@@ -407,7 +496,8 @@ extension ButtonBindingLayers: Codable {
         let apps: [String: [String: ButtonBinding]]
     }
 
-    /// Triggers this build does not know are dropped.
+    /// Triggers this build does not know are dropped, and so is a wheel on any
+    /// trigger but holding an opener.
     init(from decoder: Decoder) throws {
         let stored = try Stored(from: decoder)
         global = Self.triggers(stored.global)
@@ -442,7 +532,10 @@ extension ButtonBindingLayers: Codable {
         let migrated = raw["chord:menu+tv"].map { raw.merging(["hold:tv": $0]) { kept, _ in kept } } ?? raw
         return Dictionary(uniqueKeysWithValues: migrated.compactMap { key, value in
             KeyTrigger(storageKey: key).map { ($0, value) }
-        })
+        }).filter { trigger, binding in
+            guard case .wheel = binding else { return true }
+            return trigger.canBeWheel
+        }
     }
 }
 
