@@ -173,6 +173,7 @@ final class ShortcutSession {
     - focus / scrollTo：聚焦或滚动到 match。
     - activateApp：bundleId 指定应用，只能是目标应用本身或已打开的应用。
     - typeText：把固定文字 text 写进 into 指定的文本框，最多 \(Recipe.maxText) 字，不能换行。
+    - script：source 是一段 JavaScript 异步函数体，最多 \(Recipe.maxScript) 字符，由 Cua Driver 在目标应用里执行。只在上面的步骤写不出时才用，例如读一个值再据此操作、遍历数量不定的列表、按界面上的文字分支。执行时已经有变量 app 指向目标应用，直接用它，不要用 cua.getApp、cua.launch、cua.call。可用：app.query({role, name, text})（返回元素，含 value）、app.click(t)、app.waitFor({role, name, text, gone, timeout_ms})、app.pressKey("cmd+=")、app.hotkey(["cmd", "="])、app.scroll(t, direction, amount)、app.getState()、app.verify(predicate)、cua.sleep(ms)；t 写 {role, name, nth}。不能写值或输入文字（没有 setValue、typeText），不能用退出、关闭、删除类组合键。最后 return 一个简短的字符串说明做了什么。一个 script 计 1 个动作，和其他步骤共用 \(Int(Recipe.maxSeconds)) 秒的时间上限。
     match 可以加 "focused": true，表示这个元素有键盘焦点或焦点在它里面；false 表示焦点不在它里面。需求和焦点位置有关时（例如焦点在主对话还是侧边对话），用 ifExists 配合 focused 分支，match 写焦点所在的输入框或包住它的容器。
     系统自带的听写可以用 selectMenuItem 选「编辑」菜单里的「开始听写」，英文界面是 Edit › Start Dictation。
     规则：
@@ -246,7 +247,7 @@ final class ShortcutSession {
             "type": "object",
             "required": ["type"],
             "properties": [
-                "type": ["type": "string", "enum": ["press", "keys", "waitFor", "ifExists", "repeat", "selectMenuItem", "focus", "scrollTo", "activateApp", "typeText", "pressToTalk"]],
+                "type": ["type": "string", "enum": ["press", "keys", "waitFor", "ifExists", "repeat", "selectMenuItem", "focus", "scrollTo", "activateApp", "typeText", "pressToTalk", "script"]],
                 "match": match,
                 "chord": ["type": "string"],
                 "timeoutMs": ["type": "integer", "maximum": Recipe.maxWaitMs],
@@ -259,6 +260,7 @@ final class ShortcutSession {
                 "bundleId": ["type": "string"],
                 "text": ["type": "string", "maxLength": Recipe.maxText],
                 "into": match,
+                "source": ["type": "string", "maxLength": Recipe.maxScript],
             ],
         ]
         return [

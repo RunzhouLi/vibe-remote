@@ -1803,6 +1803,14 @@ final class ScriptedDriver: RecipeDriver {
     func isRunning(_ bundleID: String) -> Bool { running.contains(bundleID) }
     func activate(_ bundleID: String) -> Bool { log.append("activate \(bundleID)"); return true }
     func pause(_ seconds: TimeInterval) { clock += seconds * pauseScale }
+    /// Canned script outcomes, in order; the time and calls each run was given.
+    var scripts: [ScriptOutcome] = []
+    var scriptBudgets: [[Int]] = []
+    func runScript(_ source: String, app bundleID: String, timeoutMs: Int, maxCalls: Int) -> ScriptOutcome {
+        log.append("script \(bundleID)")
+        scriptBudgets.append([timeoutMs, maxCalls])
+        return scripts.isEmpty ? .value("") : scripts.removeFirst()
+    }
 }
 
 do {
@@ -2246,6 +2254,132 @@ do {
             Recipe.problems(in: steps(focusTest("支线")), against: prompts).isEmpty &&
             Recipe.problems(in: steps(focusTest("不存在")), against: prompts).contains { $0.contains("找不到元素") },
         "recipes: a focus test must name one element on screen, focused now or not"
+    )
+}
+
+// MARK: Script steps
+
+do {
+    let send = AXNode(role: "AXButton", description: "Send", path: "0.1")
+    let page = [send, AXNode(role: "AXTextArea", path: "0.2")]
+    func steps(_ json: String) -> [RecipeStep] {
+        (try? JSONDecoder().decode([RecipeStep].self, from: Data(json.utf8))) ?? []
+    }
+    func problems(_ source: String) -> [String] {
+        let json = String(decoding: (try? JSONEncoder().encode([RecipeStep.script(source)])) ?? Data(), as: UTF8.self)
+        return Recipe.problems(in: steps(json), shipped: false)
+    }
+
+    let read = """
+    const size = Number((await app.query({role: "combobox", name: "字体大小"}))[0].value);
+    await app.pressKey(size < 20 ? "cmd+=" : "cmd+-");
+    return String(size);
+    """
+    let decoded = steps(#"[{"type":"script","source":"const size = Number((await app.query({role: \"combobox\", name: \"字体大小\"}))[0].value);\nawait app.pressKey(size < 20 ? \"cmd+=\" : \"cmd+-\");\nreturn String(size);"}]"#)
+    let encoded = (try? JSONEncoder().encode(decoded)) ?? Data()
+    check(
+        decoded == [.script(read)] && (try? JSONDecoder().decode([RecipeStep].self, from: encoded)) == decoded &&
+            String(decoding: encoded, as: UTF8.self).contains(#""type":"script""#) &&
+            decoded[0].summary == "运行脚本（3 行）" && decoded[0].isAction && Recipe.worstCaseActions(decoded) == 1 &&
+            steps(#"[{"type":"script"}]"#).isEmpty,
+        "scripts: a script step reads and writes the one JSON form, counts as one action, and needs a source"
+    )
+
+    let refusals = [
+        ("   ", "1 到 4000 字符"),
+        (String(repeating: "a", count: 4001), "1 到 4000 字符"),
+        (#"const other = await cua.getApp("com.apple.finder");"#, "cua.getApp"),
+        (#"await cua.launch("Safari");"#, "cua.launch"),
+        (#"await cua.call("set_value", {});"#, "cua.call"),
+        (#"await app.pressKey("cmd+q");"#, "不允许"),
+        (#"await app.pressKey('Cmd + W');"#, "不允许"),
+        (#"await app.pressKey("command+shift+w");"#, "不允许"),
+        (#"await app.pressKey("cmd+option+escape");"#, "不允许"),
+        (#"await app.hotkey(["cmd", "q"]);"#, "不允许"),
+        (#"await app.hotkey(['cmd', 'opt', 'esc']);"#, "不允许"),
+        (#"await app.hotkey([`cmd`, `delete`]);"#, "不允许"),
+    ]
+    check(
+        refusals.allSatisfy { source, reason in problems(source).contains { $0.contains(reason) } } &&
+            problems(read).isEmpty &&
+            problems(#"await app.hotkey(["cmd", "n"]);\nconst total = a + b;\nawait app.pressKey("esc");\nreturn "ok";"#).isEmpty &&
+            problems(String(repeating: "a", count: 4000)).isEmpty,
+        "scripts: empty or over-long sources, cua.getApp/launch/call, and quit, close, delete or force-quit chords in either form are refused"
+    )
+
+    let plan = RecipePlanner.plan([.press(ElementMatch(role: "AXButton")), .script(read), .press(ElementMatch(role: "AXTextArea"))], on: page)
+    check(
+        plan.map(\.status) == [.ok, .pending, .ok] && plan[1].text.hasSuffix("执行时检查") && plan[1].source == read &&
+            plan[0].source == nil && RecipePlanner.report(plan).contains("第 2 步 运行脚本（3 行）：执行时检查"),
+        "scripts: a pre-check marks a script for run time and carries its source for display, without running it"
+    )
+
+    let driver = ScriptedDriver(page)
+    driver.pauseScale = 0
+    driver.scripts = [.value("42"), .value("")]
+    let twice = RecipeRunner(driver: driver, recipe: Recipe(app: "com.example", name: "x", steps: [.script("return 42"), .keys(KeyNames.chord("a")!), .script("return")]), shipped: false).execute()
+    check(
+        twice.succeeded && driver.log == ["script com.example", "keys a", "script com.example"] &&
+            driver.scriptBudgets == [[10_000, 50], [10_000, 48]] &&
+            twice.lines[0].hasSuffix("已运行，返回 42") && twice.lines[2].hasSuffix("已运行"),
+        "scripts: a script runs against the recipe's app with the time and actions left, and its returned value is recorded"
+    )
+
+    let late = ScriptedDriver(page)
+    late.pauseScale = 66.4
+    _ = RecipeRunner(driver: late, recipe: Recipe(app: "com.example", name: "x", steps: [.keys(KeyNames.chord("a")!), .script("return")]), shipped: false).execute()
+    let failing = ScriptedDriver(page)
+    failing.scripts = [.failed("ReferenceError: size is not defined", line: 2)]
+    let failed = RecipeRunner(driver: failing, recipe: Recipe(app: "com.example", name: "x", steps: [.script("let a;\nsize"), .keys(KeyNames.chord("a")!)]), shipped: false).execute()
+    check(
+        late.scriptBudgets.first?.first == 100 &&
+            failed.stop?.contains("第 1 步") == true && failed.lines.last?.hasSuffix("第 2 行：ReferenceError: size is not defined") == true &&
+            failing.log == ["script com.example"],
+        "scripts: the time given never drops below 100 ms, and a failing script stops the run with its line and reason"
+    )
+
+    let branched = steps(#"[{"type":"keys","chord":"a"},{"type":"ifExists","match":{"role":"AXButton"},"then":[{"type":"script","source":"return 1"},{"type":"keys","chord":"b"}],"else":[{"type":"keys","chord":"c"}]}]"#)
+    let branching = ScriptedDriver(page)
+    branching.pauseScale = 0
+    let branchRun = RecipeRunner(driver: branching, recipe: Recipe(app: "com.example", name: "x", steps: branched), shipped: false).execute()
+    check(
+        Recipe.worstCaseActions(branched) == 3 && branchRun.succeeded && branching.log == ["keys a", "script com.example", "keys b"] &&
+            branching.scriptBudgets == [[10_000, 49]] &&
+            Recipe.problems(in: steps(#"[{"type":"repeat","max":20,"steps":[{"type":"script","source":"return 1"},{"type":"keys","chord":"a"},{"type":"keys","chord":"b"}]}]"#), shipped: false).contains { $0.contains("60 个动作") },
+        "scripts: inside a branch or loop a script still counts as one action toward the worst case and the run's budget"
+    )
+
+    let longID = String(repeating: "com.example.very-long-vendor-name.", count: 8) + "app"
+    let socket = CuaScriptHost.base(for: longID, in: CuaScriptHost.defaultDirectory).path + ".sock"
+    let manifest = CuaScriptHost.manifest(for: "com.apple.TextEdit")
+    check(
+        socket.utf8.count < 100 && socket == CuaScriptHost.base(for: longID, in: CuaScriptHost.defaultDirectory).path + ".sock" &&
+            CuaScriptHost.base(for: "com.apple.TextEdit", in: CuaScriptHost.defaultDirectory) != CuaScriptHost.base(for: "com.apple.Notes", in: CuaScriptHost.defaultDirectory) &&
+            manifest.contains("    - bundle_id: com.apple.TextEdit\n      launch: false\n") &&
+            manifest.contains("tools: [run_script, get_window_state, list_windows, click, press_key, hotkey, scroll, verify_state]") &&
+            !manifest.contains("set_value") && !manifest.contains("type_text") && manifest.contains("display: false"),
+        "scripts: each app gets a short socket path and a manifest naming only that app and the observe, click, key and scroll tools"
+    )
+
+    func outcome(_ text: String) -> ScriptOutcome? { CuaScriptHost.outcome(from: Data(text.utf8)) }
+    check(
+        outcome(#"{"ok":true,"value":"hi","driver_calls":1}"#) == .value("hi") &&
+            outcome(#"{"ok":true,"value":{"b":[1,2],"a":"x/y"}}"#) == .value(#"{"a":"x/y","b":[1,2]}"#) &&
+            outcome(#"{"ok":true,"value":null}"#) == .value("") && outcome(#"{"ok":true,"value":7}"#) == .value("7") &&
+            outcome(#"{"ok":true,"value":"\#(String(repeating: "x", count: 300))"}"#) == .value(String(repeating: "x", count: 200) + "…") &&
+            outcome(#"{"ok":false,"error":{"line":3,"message":"Error: boom","kind":"exception"}}"#) == .failed("Error: boom", line: 2) &&
+            outcome(#"{"ok":false,"error":{"line":1,"message":"no such window"}}"#) == .failed("no such window", line: nil) &&
+            outcome(#"{"ok":false,"error":{"line":null,"message":"the script's wall-time limit was reached"}}"#) == .failed("the script's wall-time limit was reached", line: nil) &&
+            outcome(#"{"ok":false,"error":{"line":2,"message":"set_value failed: Permission denied Hint: Do not retry it."}}"#) == .failed("set_value failed: Permission denied", line: 1) &&
+            outcome("Policy loading error: capability manifest expired") == nil && outcome("") == nil,
+        "scripts: run_script replies become a value or a line-numbered reason in the step's own lines; plain-text errors ask for a restart"
+    )
+
+    check(
+        ShortcutSession.systemPrompt.contains("- script：") && ShortcutSession.systemPrompt.contains("不要用 cua.getApp") &&
+            ShortcutSession.systemPrompt.contains("app.query") && ShortcutSession.systemPrompt.contains("cua.sleep") &&
+            String(describing: ShortcutSession.tool).contains("\"script\"") && String(describing: ShortcutSession.tool).contains("source"),
+        "scripts: the model is told the script step, its injected app, and the API it may use"
     )
 }
 

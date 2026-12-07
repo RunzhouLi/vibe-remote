@@ -15,6 +15,7 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/Recipe.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/ModelProvider.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/ShortcutSession.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/CuaScriptHost.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/KeyGestureEngine.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/HoldWheel.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppSettings.swift" \

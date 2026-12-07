@@ -145,6 +145,9 @@ enum RecipeStep: Equatable {
     /// held. Fn is mapped before the key goes down, so it never runs as a step;
     /// see `FocusTalk`.
     case pressToTalk
+    /// JavaScript run by Cua Driver against the recipe's app, for what the
+    /// steps above cannot express; see `CuaScriptHost`.
+    case script(String)
 
     var summary: String {
         switch self {
@@ -162,6 +165,7 @@ enum RecipeStep: Equatable {
         case let .switcher(switcher):
             return "进入切换模式：按住 \(KeyChord(keyCode: switcher.key.keyCode, keyLabel: switcher.key.keyLabel, modifiers: switcher.hold).displayName)"
         case .pressToTalk: return "按住说话（硬件 Fn）"
+        case let .script(source): return "运行脚本（\(source.split(separator: "\n", omittingEmptySubsequences: false).count) 行）"
         }
     }
 
@@ -202,6 +206,7 @@ struct Recipe: Equatable, Identifiable {
     static let maxWaitMs = 3000
     static let maxText = 200
     static let maxMenuDepth = 4
+    static let maxScript = 4000
     /// The executor stops any run past this many actions or seconds.
     static let maxActions = 50
     static let maxSeconds: TimeInterval = 10
@@ -362,6 +367,16 @@ struct Recipe: Equatable, Identifiable {
                 if text.isEmpty || text.count > maxText { errors.append("\(label)：文字需要 1 到 \(maxText) 字") }
                 if text.contains(where: \.isNewline) { errors.append("\(label)：文字不能换行") }
                 if !AXNode.editableRoles.contains(match.role) { errors.append("\(label)：只能输入到文本框（\(AXNode.editableRoles.sorted().joined(separator: "、"))）") }
+            case let .script(source):
+                if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || source.count > maxScript {
+                    errors.append("\(label)：脚本需要 1 到 \(maxScript) 字符")
+                }
+                if let api = ["cua.getApp", "cua.launch", "cua.call"].first(where: source.contains) {
+                    errors.append("\(label)：脚本只能通过 app 操作，不能用 \(api)")
+                }
+                if let chord = KeyNames.forbiddenChord(in: source) {
+                    errors.append("\(label)：脚本里的 \(chord) 会退出、关闭或删除，不允许")
+                }
             case .switcher:
                 if !shipped { errors.append("\(label)：切换模式只用于随应用提供的捷径") }
                 if !isTop || index != steps.count - 1 { errors.append("\(label)：切换模式只能是最后一步") }
@@ -403,7 +418,7 @@ struct RecipeErrors: Error, Equatable {
 
 extension RecipeStep: Codable {
     private enum Key: String, CodingKey {
-        case type, match, chord, timeoutMs, then, `else`, max, until, steps, path, bundleId, text, into, hold, key, layout
+        case type, match, chord, timeoutMs, then, `else`, max, until, steps, path, bundleId, text, into, hold, key, layout, source
     }
 
     private enum ConditionKey: String, CodingKey { case exists, notExists }
@@ -443,6 +458,7 @@ extension RecipeStep: Codable {
         case "activateApp": self = .activateApp(try c.decode(String.self, forKey: .bundleId))
         case "typeText": self = .typeText(try c.decode(String.self, forKey: .text), into: try c.decode(ElementMatch.self, forKey: .into))
         case "pressToTalk": self = .pressToTalk
+        case "script": self = .script(try c.decode(String.self, forKey: .source))
         case "switcher":
             let hold = try chord(.hold)
             guard hold.keyCode == KeyNames.modifierOnly, [.command, .control, .option, .shift].contains(hold.modifiers) else {
@@ -459,7 +475,7 @@ extension RecipeStep: Codable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: c,
-                debugDescription: "类型 \(type) 不支持，只能是 press、keys、waitFor、ifExists、repeat、selectMenuItem、focus、scrollTo、activateApp、typeText、pressToTalk"
+                debugDescription: "类型 \(type) 不支持，只能是 press、keys、waitFor、ifExists、repeat、selectMenuItem、focus、scrollTo、activateApp、typeText、pressToTalk、script"
             )
         }
     }
@@ -514,6 +530,9 @@ extension RecipeStep: Codable {
             try c.encode(switcher.layout.rawValue, forKey: .layout)
         case .pressToTalk:
             try c.encode("pressToTalk", forKey: .type)
+        case let .script(source):
+            try c.encode("script", forKey: .type)
+            try c.encode(source, forKey: .source)
         }
     }
 }
@@ -654,6 +673,8 @@ struct PlanLine: Equatable {
     let status: Status
     /// Index into the snapshot, for highlighting.
     var target: Int?
+    /// A script step's source, shown in full before the user saves it.
+    var source: String?
 
     var isProblem: Bool { status == .failed || status == .warning }
 }
@@ -684,12 +705,13 @@ enum RecipePlanner {
     ) {
         for (index, step) in steps.enumerated() {
             let label = number + "\(index + 1)"
+            let source: String? = if case let .script(source) = step { source } else { nil }
             func add(_ text: String, _ status: PlanLine.Status, target: Int? = nil) {
                 guard reachable else {
-                    lines.append(PlanLine(number: label, depth: depth, text: step.summary + "：不走这一支", status: .skipped))
+                    lines.append(PlanLine(number: label, depth: depth, text: step.summary + "：不走这一支", status: .skipped, source: source))
                     return
                 }
-                lines.append(PlanLine(number: label, depth: depth, text: step.summary + "：" + text, status: status, target: target))
+                lines.append(PlanLine(number: label, depth: depth, text: step.summary + "：" + text, status: status, target: target, source: source))
             }
             switch step {
             case let .ifExists(match, then, other):
@@ -719,6 +741,10 @@ enum RecipePlanner {
                 changed = true
             case .switcher:
                 add("在遥控器上进入切换模式，「试一次」不执行这一步", .pending)
+            case .script:
+                // Never run ahead: a script may act as soon as it starts.
+                add("执行时检查", .pending)
+                changed = true
             case .pressToTalk:
                 add("焦点在这一边时，语音键提前切成硬件 Fn，按住即说话；「试一次」不执行这一步", .pending)
             default:
@@ -753,8 +779,18 @@ protocol RecipeDriver: AnyObject {
     func selectMenuItem(_ path: [String]) -> String?
     func isRunning(_ bundleID: String) -> Bool
     func activate(_ bundleID: String) -> Bool
+    /// Runs a `script` step against `bundleID` within the time and driver calls left.
+    func runScript(_ source: String, app bundleID: String, timeoutMs: Int, maxCalls: Int) -> ScriptOutcome
     func pause(_ seconds: TimeInterval)
     var now: Date { get }
+}
+
+/// What a `script` step came back with.
+enum ScriptOutcome: Equatable {
+    /// The script's return value as one short line; empty when it returned nothing.
+    case value(String)
+    /// `line` counts from the first line of the step's source.
+    case failed(String, line: Int?)
 }
 
 struct RecipeRun: Equatable {
@@ -872,6 +908,18 @@ final class RecipeRunner {
             return "交给遥控器"
         case .pressToTalk:
             return "由语音键的硬件 Fn 处理，这里不执行"
+        case let .script(source):
+            // This step's own action is among those left.
+            let outcome = driver.runScript(
+                source,
+                app: recipe.app,
+                timeoutMs: max(100, Int((Recipe.maxSeconds - driver.now.timeIntervalSince(started)) * 1000)),
+                maxCalls: max(1, Recipe.maxActions - actions + 1)
+            )
+            switch outcome {
+            case let .value(text): return text.isEmpty ? "已运行" : "已运行，返回 \(text)"
+            case let .failed(reason, line): return stop((line.map { "第 \($0) 行：" } ?? "") + reason)
+            }
         }
     }
 }
@@ -926,6 +974,25 @@ enum KeyNames {
         default: return false
         }
     }
+
+    /// The first chord written in a script's source that `isForbidden` refuses,
+    /// as "cmd+q" or ["cmd", "q"]. A best-effort text check; the user still
+    /// reads the whole script before saving.
+    static func forbiddenChord(in source: String) -> String? {
+        func found(_ pattern: NSRegularExpression, in text: String, group: Int = 0) -> [String] {
+            pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+                Range(match.range(at: group), in: text).map { String(text[$0]) }
+            }
+        }
+        let listed = found(listedChord, in: source).map { found(quoted, in: $0, group: 1).joined(separator: "+") }
+        return (found(joinedChord, in: source) + listed).first { text in
+            chord(text.replacingOccurrences(of: " ", with: "")).map(isForbidden) == true
+        }
+    }
+
+    private static let joinedChord = try! NSRegularExpression(pattern: #"[\p{L}⌘⌥⇧⌃]+(?:\s*\+\s*[\p{L}\p{N}⌘⌥⇧⌃]+)+"#)
+    private static let listedChord = try! NSRegularExpression(pattern: #"\[\s*(?:["'`][^"'`\]]*["'`]\s*,\s*)+["'`][^"'`\]]*["'`]\s*\]"#)
+    private static let quoted = try! NSRegularExpression(pattern: #"["'`]([^"'`]*)["'`]"#)
 
     private static let codes: [String: UInt16] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,

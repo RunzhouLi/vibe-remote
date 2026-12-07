@@ -481,6 +481,17 @@ struct ShortcutComposerView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, CGFloat(line.depth) * 18)
+                    if let source = line.source {
+                        Text(source)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(Palette.ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.card))
+                            .padding(.leading, CGFloat(line.depth) * 18 + 24)
+                    }
                 }
             }
         case let .run(recipe, run):

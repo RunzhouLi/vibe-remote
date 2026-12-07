@@ -210,6 +210,13 @@ private final class LiveDriver: RecipeDriver {
         return true
     }
 
+    func runScript(_ source: String, app bundleID: String, timeoutMs: Int, maxCalls: Int) -> ScriptOutcome {
+        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            return .failed("应用没有运行", line: nil)
+        }
+        return CuaScriptHost.shared.run(source, app: bundleID, pid: running.processIdentifier, timeoutMs: timeoutMs, maxCalls: maxCalls)
+    }
+
     func pause(_ seconds: TimeInterval) {
         Thread.sleep(forTimeInterval: seconds)
     }
