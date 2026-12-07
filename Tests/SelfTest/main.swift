@@ -1410,6 +1410,19 @@ do {
         "wheel: only holding an opener keeps a stored wheel; taps, double taps and arrows drop it"
     )
 
+    let wheelSuite = "XiaomiRemoteBridgeMacSelfTest.wheel.\(UUID().uuidString)"
+    let wheelDefaults = UserDefaults(suiteName: wheelSuite)!
+    defer { wheelDefaults.removePersistentDomain(forName: wheelSuite) }
+    AppSettings(defaults: wheelDefaults).setBinding(.wheel(ButtonBindingLayers.claudeWheel), for: .hold(.menu), app: claudeApp)
+    check(
+        AppSettings(defaults: wheelDefaults).binding(for: .hold(.menu), app: claudeApp) == .wheel(ButtonBindingLayers.claudeWheel) &&
+            ButtonBindingLayers.claudeWheel.slots.count == 5 &&
+            ButtonBindingLayers.claudeWheel.slots.values.allSatisfy { $0.binding.recipe != nil } &&
+            ButtonBindingLayers.defaults.global.values.allSatisfy { if case .wheel = $0 { return false }; return true } &&
+            ButtonBindingLayers.claudeLayer.values.allSatisfy { if case .wheel = $0 { return false }; return true },
+        "wheel: the Claude wheel fills all five slots with shipped recipes, persists, and is no default"
+    )
+
     // The machine, with an injected clock.
     let full = Wheel(slots: [
         .up: WheelEntry(binding: escape),

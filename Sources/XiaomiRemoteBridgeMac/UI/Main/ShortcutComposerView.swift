@@ -714,3 +714,31 @@ enum ShortcutKeychain {
         SecItemAdd(match.merging([kSecValueData: Data(key.utf8)]) { $1 } as CFDictionary, nil)
     }
 }
+
+extension ShortcutComposerView {
+    /// Writes a shortcut for `gesture` in `app`, or reworks `editing`; the
+    /// caller's `onSave` decides where it goes, a key's gesture or a wheel slot.
+    init(
+        app: String,
+        gesture: String,
+        voiceKey: Bool,
+        editing: Recipe?,
+        settings: AppSettings,
+        onSave: @escaping (Recipe) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.init(
+            composer: ShortcutComposer(
+                app: app,
+                appName: AppIdentity(bundleID: app).name,
+                gesture: gesture,
+                voiceKey: voiceKey,
+                settings: settings,
+                editing: editing
+            ),
+            settings: settings,
+            onSave: onSave,
+            onClose: onClose
+        )
+    }
+}

@@ -453,6 +453,15 @@ struct ButtonBindingLayers: Equatable {
         .hold(.back): .builtinRecipe("claude.newSessionInFolder"),
     ]
 
+    /// Offered in the wheel editor of Claude's layer; never applied on its own.
+    static let claudeWheel = Wheel(slots: [
+        .center: WheelEntry(binding: .builtinRecipe("claude.modelMenu")),
+        .up: WheelEntry(binding: .builtinRecipe("claude.effortMenu")),
+        .left: WheelEntry(binding: .builtinRecipe("claude.sideChat")),
+        .right: WheelEntry(binding: .builtinRecipe("claude.newSessionInFolder")),
+        .down: WheelEntry(binding: .builtinRecipe("claude.recentSessions")),
+    ])
+
     /// Former tap defaults that did not do what they promised: ⇧Tab moves
     /// accessibility focus in Claude's desktop app rather than switching modes,
     /// and ⌃O only means something in the terminal. Layers still holding them
