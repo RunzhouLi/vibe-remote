@@ -1,6 +1,6 @@
 # 口述生成无障碍捷径（规格草案）
 
-状态：首版、第二、第三阶段已实现 · 2026-12-02；第五阶段已实现、待真机验收 · 2026-12-03；第四阶段为草案
+状态：首版、第二、第三阶段已实现 · 2026-12-02；第五阶段已实现、待真机验收 · 2026-12-03；第四阶段为草案；第六阶段实现中 · 2026-12-07
 
 ## 背景
 
@@ -653,6 +653,78 @@ match：{"role":"AXPopUpButton","titleContains":["模型：Opus","Model: Opus"]}
 - 真机：对 Claude 桌面版说「打开模型那个菜单」，在模型菜单和用量面板同时存在时，模型要么直接给出只命中模型菜单的配方，要么反问；不出现命中两个元素的配方。
 - 真机：用一个小模型（例如 Gemini 3.5 Flash Lite）生成，确认失败两次后自动降级为文字反问，调试流程不中断。
 - 发布：`verify-app.sh` 通过；生成的 `appcast.xml` 带 `sparkle:minimumSystemVersion` 14.0。
+
+## 第六阶段：脚本步骤（实现中，2026-12-07）
+
+### 背景
+
+配方是声明式的，写不出「读一个值再据此操作」「遍历数量不定的列表」「按界面上的文字分支」这类需求。继续增加步骤类型，每种都要单独写校验和预检，复杂度一直累积在 `Recipe.swift` 里。
+
+开源的 [Cua Driver](https://github.com/trycua/cua)（MIT）自带 `run_script`：在沙箱里运行一段 JavaScript，没有文件、网络和进程接口，只能通过它的 API 观察和操作应用，并有时间和调用次数上限。spike 记录见下文「已验证」。
+
+### 分工
+
+- 现有步骤保留并冻结，不再新增步骤类型。点击、组合键、菜单、等待、分支这类需求仍用它们：快、可以预检、不依赖其他组件。
+- 新增一种 `script` 步骤，内容是一段 JavaScript，交给 Cua Driver 的 `run_script` 执行，只用于现有步骤表达不了的逻辑。
+- 按住类交互（`pressToTalk`、`switcher`）不变，仍由原生代码处理。
+
+### 写法
+
+```json
+{ "type": "script", "source": "const size = Number((await app.query({role: \"combobox\", name: \"字体大小\"}))[0].value);\nawait app.pressKey(size < 20 ? \"cmd+=\" : \"cmd+-\");\nreturn size;" }
+```
+
+- `source` 是异步函数体，最多 4000 字符。执行时 Vibe Remote 在前面加一行，取配方所属应用的进程：`const app = await cua.getApp({pid: <pid>});`。脚本直接用 `app`，不自己取应用。
+- 一个 `script` 步骤计 1 个动作；整个配方仍受 50 个动作和 10 秒的预算约束，脚本的 `timeout_ms` 取剩余时间，`max_calls` 取剩余动作数。
+- 配方所属应用没有运行时，这一步失败，原因写「应用没有运行」。
+
+### 安全边界
+
+脚本不在 Vibe Remote 进程里执行，而是交给一个专用的 Cua Driver 进程。这个进程以 bounded 模式启动，带一份 Vibe Remote 生成的能力清单：
+
+```yaml
+version: 3
+expires_after: 8h
+idle_timeout: 30m
+allow:
+  tools: [run_script, get_window_state, list_windows, click, press_key, hotkey, scroll, verify_state]
+resources:
+  apps:
+    - bundle_id: <配方所属应用>
+      launch: false
+      windows: all
+  desktop:
+    display: false
+```
+
+- **工具**：只开放观察、点击、按键和滚动。`set_value`、`type_text`、剪贴板、启动和结束进程都不开放。spike 里后台 `set_value` 清空过正文，所以首版不开放写值类工具。
+- **应用**：每个应用一个 Cua Driver 进程，清单里只有这一个应用。脚本取别的应用、观察整个桌面都会被拒绝。
+- **组合键**：清单无法按组合键限制。`source` 里出现退出、关闭、强制退出类的组合键写法时，校验直接拒绝，规则与 `keys` 步骤的禁用名单相同；这只是尽力而为的文本检查，保存前用户仍会看到完整脚本。
+- 实测（2026-12-07，Cua Driver 0.73.3）：在脚本里调用 `setValue`、`typeText`、通过 `cua.call("set_value", …)` 绕过、取 Finder，全部被拒绝，返回「不在能力清单内」。
+
+### 运行
+
+- Cua Driver 不随 Vibe Remote 打包。没有安装时，`script` 步骤失败，屏幕提示安装方法：`brew install --cask cuadriver`。
+- 进程启动方式：`open -n -g /Applications/CuaDriver.app --args serve --socket <路径> --permission-mode bounded --capability-manifest <路径> --approve-capability-manifest --no-overlay`。通过 App 包启动，辅助功能和屏幕录制权限归属 CuaDriver.app，Vibe Remote 不需要新增授权。
+- socket、pid 文件和清单放在 `~/Library/Application Support/Vibe Remote/cua/<bundle id>/`，按需启动：第一次运行这个应用的脚本时才启动。
+- 每次执行通过 `cua-driver call --socket <路径> run_script` 调用。
+- 生命周期：清单到期（`expires_after` 8 小时，或空闲 `idle_timeout` 30 分钟）后，进程不退出，但每次调用都返回 `capability manifest expired`（实测）。收到这个错误，或 socket 连不上时，用 `cua-driver stop --socket <路径>` 停掉旧进程，重新启动，再重试一次；仍失败就让这一步失败。Vibe Remote 退出时停掉自己启动的全部进程。
+
+### 预检和调试
+
+- 预检不执行脚本，只标为「执行时检查」，与弹出菜单的处理相同。
+- 调试窗口里，`script` 步骤显示完整源码；试运行时显示脚本的返回值、出错的行号和原因。
+- 生成时，系统提示里加入 `script` 步骤的说明和可用 API（`app.query`、`app.click`、`app.waitFor`、`app.pressKey`、`app.hotkey`、`app.scroll`、`app.getState`、`app.verify`、`cua.sleep`），并要求只在现有步骤写不出时才用。
+
+### 延迟
+
+实测每次取应用约 0.2 秒，带一次点击的脚本约 2 秒，比原生步骤慢一个数量级。`script` 步骤适合偶尔用到的复杂操作，不适合高频按键。
+
+### 不做
+
+- 不打包 Cua Driver，不做嵌入模式。
+- 不开放写值、输入文字、剪贴板和跨应用操作。
+- 不在生成阶段让模型通过 Cua Driver 探索界面，另作一项。
 
 ## 已验证
 
