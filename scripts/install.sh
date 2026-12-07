@@ -146,6 +146,12 @@ install_app() {
     step "Quitting the running copy"
     osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || pkill -f "^$running" || true
     for _ in {1..20}; do pgrep -fq "^$running" || break; sleep 0.25; done
+    # The app turns SIGTERM into the same quit request, so it can refuse both. Replacing
+    # the bundle under a live process would leave the old build running behind a report
+    # that says the new one is installed.
+    if pgrep -fq "^$running"; then
+      fail "Vibe Remote did not quit; an open sheet or dialog in its window can block it. Close its windows, quit it from the menu bar, then rerun."
+    fi
   fi
 
   step "Installing to $target"
