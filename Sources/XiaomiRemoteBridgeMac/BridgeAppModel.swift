@@ -89,8 +89,9 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
             guard let self else { return }
             switch effect {
             case let .show(wheel):
-                self.wheelOverlay.show(wheel, hint: !self.settings.wheelHintShown)
-                self.settings.wheelHintShown = true
+                let hint = !self.settings.wheelHintShown
+                self.wheelOverlay.show(wheel, hint: hint)
+                if hint { self.settings.wheelHintShown = true }
             case let .pick(slot, _):
                 self.wheelOverlay.pick(slot)
             case .close:
