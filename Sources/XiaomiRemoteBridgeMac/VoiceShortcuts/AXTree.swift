@@ -46,12 +46,13 @@ enum AXTree {
     }
 
     /// The path `recipe` would take on the screen as it is now, without doing
-    /// anything, and the frames of the elements it would act on.
-    static func precheck(_ recipe: Recipe) -> (lines: [PlanLine], frames: [CGRect]) {
+    /// anything, and the frames and full names of the elements it would act on.
+    static func precheck(_ recipe: Recipe) -> (lines: [PlanLine], frames: [CGRect], names: [String]) {
         let live = read(app: recipe.app)
         let lines = RecipePlanner.plan(recipe.steps, on: live?.nodes ?? [])
         let frames = live.map { live in lines.compactMap { $0.target.flatMap { frame(of: live.elements[$0]) } } } ?? []
-        return (lines, frames)
+        let names = live.map { live in lines.compactMap(\.target).flatMap { [live.nodes[$0].title, live.nodes[$0].description] } } ?? []
+        return (lines, frames, names)
     }
 
     /// How many elements `match` finds in the front window now, and where they are.
@@ -59,6 +60,24 @@ enum AXTree {
         guard let live = read(app: bundleID) else { return (0, []) }
         let hits = live.nodes.indices.filter { match.matches(live.nodes[$0]) }
         return (hits.count, hits.compactMap { frame(of: live.elements[$0]) })
+    }
+
+    /// The nearest element in `direction` from the one `match` finds that a match
+    /// can single out, looking only at what the window shows.
+    static func neighbour(app bundleID: String, of match: ElementMatch, direction: ComposeFlow.Direction) -> (node: AXNode, match: ElementMatch)? {
+        guard let live = read(app: bundleID),
+              let window = live.elements.first.flatMap(frame),
+              let current = live.nodes.firstIndex(where: match.matches),
+              let origin = frame(of: live.elements[current])
+        else { return nil }
+        let frames = live.nodes.indices
+            .filter { $0 != current && live.nodes[$0].isActionable && live.nodes[$0].enabled }
+            .compactMap { index in frame(of: live.elements[index]).map { (index, $0) } }
+            .filter { $0.1.width > 1 && $0.1.height > 1 && window.contains(CGPoint(x: $0.1.midX, y: $0.1.midY)) }
+        return Retargeting.neighbours(of: origin, in: Dictionary(uniqueKeysWithValues: frames), direction: direction)
+            .lazy
+            .compactMap { index in Retargeting.match(for: index, in: live.nodes).map { (live.nodes[index], $0) } }
+            .first
     }
 
     /// Runs a recipe. Call off the main thread: steps wait for the app to redraw.

@@ -64,10 +64,15 @@ struct AXNode: Codable, Equatable {
         (#"\d{6,}"#, "<number>"),
     ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
 
-    private static func mask(_ text: String) -> String {
-        let masked = masks.reduce(text) { text, mask in
+    /// Anything read from the screen goes through this on its way to the model.
+    static func hidingPrivate(_ text: String) -> String {
+        masks.reduce(text) { text, mask in
             mask.0.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: mask.1)
         }
+    }
+
+    private static func mask(_ text: String) -> String {
+        let masked = hidingPrivate(text)
         return masked.count > 80 ? String(masked.prefix(80)) + "…" : masked
     }
 }

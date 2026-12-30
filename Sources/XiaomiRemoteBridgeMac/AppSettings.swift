@@ -70,7 +70,9 @@ final class AppSettings: ObservableObject {
         static let claudeActionsSeeded = "claudeActionsSeeded3"
         static let retiredTapDefaultsCleared = "retiredTapDefaultsCleared"
         static let pageKeysBecameScroll = "pageKeysBecameScroll"
+        static let composeKeySeeded = "composeKeySeeded"
         static let shortcutModel = "shortcutModel"
+        static let opusBecameDefault = "opusBecameDefault"
         static let shortcutEndpoint = "shortcutEndpoint"
         static let shortcutConsentApps = "shortcutConsentApps"
     }
@@ -231,6 +233,24 @@ final class AppSettings: ObservableObject {
                 .forEach { bindingLayers.global[$0.key] = $0.value.new }
             defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
             defaults.set(true, forKey: Keys.pageKeysBecameScroll)
+        }
+        // A TV tap that does nothing, its default until now, opens the recorder once.
+        if !defaults.bool(forKey: Keys.composeKeySeeded) {
+            if bindingLayers.global[.tap(.tv)]?.isDisabled ?? true {
+                bindingLayers.global[.tap(.tv)] = .preset(.composeShortcut)
+                defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
+            }
+            defaults.set(true, forKey: Keys.composeKeySeeded)
+        }
+        // Sonnet used to be picked by default, and Magpie before Claude Code was
+        // offered. A model on the user's own endpoint is left alone.
+        if !defaults.bool(forKey: Keys.opusBecameDefault) {
+            let isOldDefault = !shortcutModel.hasPrefix(ModelProvider.claudeModelPrefix) || shortcutModel.hasSuffix(":sonnet")
+            if shortcutEndpoint.isEmpty, isOldDefault {
+                shortcutModel = ModelProvider.defaultModel
+                defaults.set(shortcutModel, forKey: Keys.shortcutModel)
+            }
+            defaults.set(true, forKey: Keys.opusBecameDefault)
         }
     }
 

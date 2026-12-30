@@ -76,6 +76,8 @@ final class HIDRemoteMonitor {
     private var openSwitcher: (switcher: HeldSwitcher, idle: DispatchWorkItem)?
     /// Keys whose press the switcher consumed, so their release skips gestures.
     private var switcherConsumed = Set<RemoteButton>()
+    /// Keys whose press the recorder overlay took, so their release skips gestures.
+    private var composeConsumed = Set<RemoteButton>()
     private var gestures = KeyGestureEngine()
     private var gestureDeadline: DispatchWorkItem?
     private var holdWheel = HoldWheel()
@@ -99,6 +101,10 @@ final class HIDRemoteMonitor {
     var onWheel: ((HoldWheel.Effect) -> Void)?
     /// A gesture bound to 「切换麦克风」 fired.
     var onToggleMicrophone: (() -> Void)?
+    /// A gesture bound to 「录制动作」 fired.
+    var onCompose: (() -> Void)?
+    /// Every press goes here first; `true` means the open recorder overlay took it.
+    var composeKeyDown: ((RemoteButton) -> Bool)?
     var onVoiceContinuation: ((VoiceContinuation.Event) -> Void)?
     var voiceContinuationGrace: () -> TimeInterval = { VoiceContinuation.defaultGrace }
 
@@ -350,7 +356,7 @@ final class HIDRemoteMonitor {
                 eventSuppressor.arm(button: button, edge: .up)
             }
             repeatTimers.removeValue(forKey: usage)?.cancel()
-            if switcherConsumed.remove(button) != nil || holdWheel.keyUp(button) { continue }
+            if composeConsumed.remove(button) != nil || switcherConsumed.remove(button) != nil || holdWheel.keyUp(button) { continue }
             guard button == .microphone else {
                 guard perform(gestures.keyUp(button, at: now)) else { return }
                 continue
@@ -378,6 +384,11 @@ final class HIDRemoteMonitor {
             if !activeDeviceIsSeized {
                 eventSuppressor.arm(button: button, edge: .down)
             }
+            if composeKeyDown?(button) == true {
+                composeConsumed.insert(button)
+                continue
+            }
+            composeConsumed.remove(button)
             let wheelKey = holdWheel.keyDown(button, at: now)
             guard apply(wheelKey.effect) else { return }
             if wheelKey.consumed { continue }
@@ -445,6 +456,10 @@ final class HIDRemoteMonitor {
     private func execute(_ binding: ButtonBinding) -> Bool {
         if binding == .preset(.toggleMicrophone) {
             onToggleMicrophone?()
+            return true
+        }
+        if binding == .preset(.composeShortcut) {
+            onCompose?()
             return true
         }
         guard let switcher = binding.heldSwitcher else {

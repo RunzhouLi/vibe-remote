@@ -120,8 +120,12 @@ enum ModelProvider {
 
     static let claudeModelPrefix = "claude-code:"
 
+    /// Measured fastest and as accurate as Sonnet on the shortcut prompt; see 第七阶段
+    /// in docs/VOICE_SHORTCUTS.md.
+    static let defaultModel = claudeModelPrefix + "opus"
+
     /// Aliases the CLI resolves to the latest model of each family.
-    static let claudeModels = [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")].map {
+    static let claudeModels = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")].map {
         ModelInfo(id: claudeModelPrefix + $0.0, displayName: "Claude \($0.1) · Claude Code")
     }
 
@@ -226,38 +230,43 @@ enum ModelProvider {
     /// Runs off the main thread; the prompt goes through stdin so a large
     /// snapshot never meets the argument length limit.
     private static func runClaude(_ executable: URL, arguments: [String], input: String) async throws -> (stdout: Data, stderr: String) {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                let stdin = Pipe()
-                let stdout = Pipe()
-                let stderr = Pipe()
-                process.executableURL = executable
-                process.arguments = arguments
-                process.currentDirectoryURL = ClaudeConversation.directory
-                // An npm install is a node script; node sits next to it.
-                var environment = ProcessInfo.processInfo.environment
-                environment["PATH"] = executable.deletingLastPathComponent().path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
-                process.environment = environment
-                process.standardInput = stdin
-                process.standardOutput = stdout
-                process.standardError = stderr
-                do {
-                    try process.run()
-                } catch {
-                    return continuation.resume(throwing: ModelError.claude(error.localizedDescription))
+        try Task.checkCancellation()
+        let process = Process()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let stdin = Pipe()
+                    let stdout = Pipe()
+                    let stderr = Pipe()
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.currentDirectoryURL = ClaudeConversation.directory
+                    // An npm install is a node script; node sits next to it.
+                    var environment = ProcessInfo.processInfo.environment
+                    environment["PATH"] = executable.deletingLastPathComponent().path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
+                    process.environment = environment
+                    process.standardInput = stdin
+                    process.standardOutput = stdout
+                    process.standardError = stderr
+                    do {
+                        try process.run()
+                    } catch {
+                        return continuation.resume(throwing: ModelError.claude(error.localizedDescription))
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 180) { if process.isRunning { process.terminate() } }
+                    stdin.fileHandleForWriting.write(Data(input.utf8))
+                    try? stdin.fileHandleForWriting.close()
+                    let out = stdout.fileHandleForReading.readDataToEndOfFile()
+                    let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    process.waitUntilExit()
+                    guard process.terminationReason == .exit else {
+                        return continuation.resume(throwing: ModelError.claude("3 分钟内没有返回"))
+                    }
+                    continuation.resume(returning: (out, err.trimmingCharacters(in: .whitespacesAndNewlines)))
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 180) { if process.isRunning { process.terminate() } }
-                stdin.fileHandleForWriting.write(Data(input.utf8))
-                try? stdin.fileHandleForWriting.close()
-                let out = stdout.fileHandleForReading.readDataToEndOfFile()
-                let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                process.waitUntilExit()
-                guard process.terminationReason == .exit else {
-                    return continuation.resume(throwing: ModelError.claude("3 分钟内没有返回"))
-                }
-                continuation.resume(returning: (out, err.trimmingCharacters(in: .whitespacesAndNewlines)))
             }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
     }
 

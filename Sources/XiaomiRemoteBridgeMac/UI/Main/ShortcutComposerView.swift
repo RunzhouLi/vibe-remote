@@ -31,6 +31,12 @@ final class ShortcutComposer: ObservableObject {
     @Published private(set) var busy = ""
     @Published private(set) var latest: Recipe?
     @Published private(set) var trialPassed = false
+    /// Where the latest recipe's targets are, in AppKit screen coordinates.
+    @Published private(set) var targets: [CGRect] = []
+    /// Their full titles and descriptions: a match may name only part of one.
+    private(set) var targetNames: [String] = []
+    /// The recorder overlay outlines targets itself, for as long as they matter.
+    var outlinesTargets = true
     /// The UI summary waiting for the user's consent before the first send.
     @Published private(set) var pendingConsent: [AXNode]?
     @Published private(set) var expiryNote = ""
@@ -41,6 +47,9 @@ final class ShortcutComposer: ObservableObject {
     private var claude: URL?
     private var session: ShortcutSession?
     private var latestReport = ""
+    private var request: Task<ModelReply, Error>?
+    /// Work under way when the user closes must neither send nor draw afterwards.
+    private var isClosed = false
 
     init(app: String, appName: String, gesture: String, voiceKey: Bool, settings: AppSettings, editing: Recipe?) {
         self.app = app
@@ -65,7 +74,7 @@ final class ShortcutComposer: ObservableObject {
         let notes = [claude == nil ? nil : "使用本机 Claude Code", remote.note].compactMap { $0 }
         endpointNote = notes.isEmpty ? "没找到 Claude Code 或 Magpie，可以填写 OpenAI 兼容端点" : notes.joined(separator: "；")
         if !models.contains(where: { $0.id == settings.shortcutModel }) {
-            settings.shortcutModel = (models.first { $0.id.contains("sonnet") } ?? models.first)?.id ?? ""
+            settings.shortcutModel = (models.first { $0.id == ModelProvider.defaultModel } ?? models.first { $0.id.contains("opus") } ?? models.first)?.id ?? ""
         }
     }
 
@@ -93,6 +102,7 @@ final class ShortcutComposer: ObservableObject {
             busy = "正在读取 \(appName) 的界面…"
             let nodes = await Self.offMain { AXTree.read(app: self.app).map(AXTree.forModel) }
             busy = ""
+            guard !isClosed else { return }
             guard let nodes, !nodes.isEmpty else {
                 entries.append(.note("读不到 \(appName) 的窗口。先打开它，并确认 Vibe Remote 有辅助功能权限。"))
                 return
@@ -123,6 +133,14 @@ final class ShortcutComposer: ObservableObject {
         pendingConsent = nil
     }
 
+    /// Before a follow-up: a trial may have opened what the user talks about next.
+    func refreshIfChanged() async {
+        guard let session else { return }
+        let nodes = await Self.offMain { AXTree.read(app: self.app).map(AXTree.forModel) }
+        guard !isClosed, let nodes, !nodes.isEmpty, session.isStale(against: nodes) else { return }
+        session.refresh(nodes, at: Date())
+    }
+
     func refreshInterface() async {
         guard let session else { return }
         let nodes = await Self.offMain { AXTree.read(app: self.app).map(AXTree.forModel) }
@@ -132,6 +150,31 @@ final class ShortcutComposer: ObservableObject {
         }
         session.refresh(nodes, at: Date())
         entries.append(.note("已重新读取界面（\(nodes.count) 个元素），下一轮会告诉模型"))
+    }
+
+    /// Moves the recipe's one click to the nearest element in `direction`, without
+    /// the model. `false`, with a note saying why, when it cannot.
+    func retarget(_ direction: ComposeFlow.Direction) async -> Bool {
+        guard var recipe = latest, busy.isEmpty else { return false }
+        guard let index = Retargeting.pressIndex(in: recipe.steps), let match = recipe.steps[index].target else {
+            entries.append(.note("这个动作不是只点一个元素，直接说哪里不对吧"))
+            return false
+        }
+        let next = await Self.offMain { AXTree.neighbour(app: self.app, of: match, direction: direction) }
+        guard !isClosed else { return false }
+        guard let next else {
+            entries.append(.note("那个方向没有能换的元素"))
+            return false
+        }
+        recipe.steps[index] = .press(next.match)
+        // The old name says what the old target did.
+        let name = [next.node.title, next.node.description].first { !$0.isEmpty } ?? next.node.identifier ?? next.node.role
+        recipe.name = "点「\(name.prefix(16))」"
+        await show(recipe)
+        guard !isClosed else { return false }
+        latestReport = "用户用方向键把第 \(index + 1) 步的点击目标换成了 \(next.node.forModel.label) @\(next.node.path)，以这个为准。\n" + latestReport
+        session?.touch(at: Date())
+        return true
     }
 
     /// Runs the latest recipe for real in the target app.
@@ -159,6 +202,8 @@ final class ShortcutComposer: ObservableObject {
     }
 
     func cancel() {
+        isClosed = true
+        request?.cancel()
         session = nil
         ask = nil
     }
@@ -166,8 +211,19 @@ final class ShortcutComposer: ObservableObject {
     /// Outlines what option `match` finds on screen now; returns how many it finds.
     func highlight(_ match: ElementMatch) async -> Int {
         let found = await Self.offMain { AXTree.locate(app: self.app, match: match) }
-        ElementHighlight.show(found.frames, seconds: 1.5)
+        guard !isClosed else { return found.hits }
+        targets = found.frames
+        ElementHighlight.show(found.frames, seconds: outlinesTargets ? 1.5 : ComposeFlow.idleClose)
         return found.hits
+    }
+
+    /// Finds the latest recipe's targets again, since the screen may have changed.
+    func locateTargets() async {
+        guard let recipe = latest else { return }
+        let check = await Self.offMain { AXTree.precheck(recipe) }
+        guard !isClosed, latest == recipe else { return }
+        targets = check.frames
+        targetNames = check.names
     }
 
     func pick(_ index: Int) async {
@@ -175,6 +231,7 @@ final class ShortcutComposer: ObservableObject {
         self.ask = nil
         let option = ask[index]
         let hits = await Self.offMain { AXTree.locate(app: self.app, match: option.match).hits }
+        guard !isClosed else { return }
         AppLogger.shared.write("ASK picked")
         entries.append(.said(option.label))
         session.recordFeedback(results: ShortcutSession.pickResult(label: option.label, match: option.match, hits: hits), said: "请按用户的选择继续。", at: Date())
@@ -236,7 +293,10 @@ final class ShortcutComposer: ObservableObject {
             AppLogger.shared.write("SHORTCUT \(app) model=\(model) \(outcome) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
         }
         do {
-            let reply = try await complete()
+            let request = Task { try await complete() }
+            self.request = request
+            let reply = try await request.value
+            guard !isClosed else { return }
             let call: ToolCall
             switch reply {
             case let .text(text):
@@ -278,6 +338,7 @@ final class ShortcutComposer: ObservableObject {
                 await generate(retry: false)
             }
         } catch {
+            guard !isClosed else { return }
             log("result=error")
             entries.append(.note(error.localizedDescription))
         }
@@ -337,7 +398,10 @@ final class ShortcutComposer: ObservableObject {
     /// Pre-checks a new version against the live app and highlights its targets.
     private func show(_ recipe: Recipe) async {
         let check = await Self.offMain { AXTree.precheck(recipe) }
-        ElementHighlight.show(check.frames)
+        guard !isClosed else { return }
+        if outlinesTargets { ElementHighlight.show(check.frames) }
+        targets = check.frames
+        targetNames = check.names
         latest = recipe
         trialPassed = false
         latestReport = RecipePlanner.report(check.lines)
@@ -595,7 +659,7 @@ struct ShortcutComposerView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.well))
     }
 
-    private static func symbol(_ status: PlanLine.Status) -> String {
+    static func symbol(_ status: PlanLine.Status) -> String {
         switch status {
         case .ok: return "checkmark.circle.fill"
         case .pending: return "clock"
@@ -605,7 +669,7 @@ struct ShortcutComposerView: View {
         }
     }
 
-    private static func color(_ status: PlanLine.Status) -> Color {
+    static func color(_ status: PlanLine.Status) -> Color {
         switch status {
         case .ok: return Palette.ok
         case .warning: return Palette.attention

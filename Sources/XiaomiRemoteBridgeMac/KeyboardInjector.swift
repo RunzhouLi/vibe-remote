@@ -51,7 +51,7 @@ enum KeyboardInjector {
 
         switch action {
         // HIDRemoteMonitor hands the microphone switch to the app; it is never a keystroke.
-        case .disabled, .toggleMicrophone:
+        case .disabled, .toggleMicrophone, .composeShortcut:
             return true
         case .escape:
             postKey(code: 53)

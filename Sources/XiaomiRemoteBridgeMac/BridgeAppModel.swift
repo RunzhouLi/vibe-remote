@@ -43,6 +43,10 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
     /// A remote gesture asked to switch the microphone; the app delegate answers
     /// it like the ⌃⌥M hotkey, with sound and HUD.
     var onToggleMicrophone: (() -> Void)?
+    /// Something the user needs to read for a moment; the app delegate shows it.
+    var onNotice: ((String) -> Void)?
+    /// The overlay recording an action in the app in front, while it is open.
+    private var recorder: ComposeRecorder?
     /// A voice hold crossed the firmware's 60 s cut; the app delegate prompts.
     var onVoiceContinuation: ((VoiceContinuation.Event) -> Void)?
     /// The microphone binding the device-level F5 mapping currently matches. The
@@ -83,6 +87,12 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         }
         monitor.onToggleMicrophone = { [weak self] in
             self?.onToggleMicrophone?()
+        }
+        monitor.onCompose = { [weak self] in
+            MainActor.assumeIsolated { self?.openRecorder() }
+        }
+        monitor.composeKeyDown = { [weak self] button in
+            MainActor.assumeIsolated { self?.recorder?.press(button) ?? false }
         }
         monitor.frontmostApp = { [weak self] in self?.frontmostBundleID }
         monitor.onWheel = { [weak self] effect in
@@ -664,8 +674,10 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         return reconciled
     }
 
+    /// Words said while recording an action go to the overlay, not to the app
+    /// behind it, so that app's own voice key stands aside.
     private var configuredVoiceBinding: ButtonBinding {
-        settings.binding(for: .tap(.microphone), app: frontmostBundleID) ?? .preset(.disabled)
+        settings.binding(for: .tap(.microphone), app: recorder == nil ? frontmostBundleID : nil) ?? .preset(.disabled)
     }
 
     /// The configured binding, except that a `FocusTalk` recipe becomes the
@@ -707,6 +719,32 @@ final class BridgeAppModel: ObservableObject, XiaomiBluetoothBridgeDelegate {
         else { return }
         AppLogger.shared.write("VOICE BINDING follow=\(desired.displayName)")
         applyVoiceFunctionMapping()
+    }
+
+    @MainActor
+    private func openRecorder() {
+        guard recorder == nil else { return }
+        guard let app = frontmostBundleID, app != Bundle.main.bundleIdentifier else {
+            onNotice?("先切到要操作的应用，再录制动作")
+            return
+        }
+        recorder = ComposeRecorder(
+            app: app,
+            settings: settings,
+            onSave: { [weak self] recipe, trigger in
+                self?.setBinding(.recipe(recipe), for: trigger, app: app)
+                self?.play(.success)
+                self?.onNotice?("「\(recipe.name)」已存到\(trigger.displayName)")
+            },
+            onClose: { [weak self] in
+                self?.recorder = nil
+                self?.reconcileVoiceBinding()
+            }
+        )
+        AppLogger.shared.write("COMPOSE open")
+        // The voice key's mapping has to change before it is pressed.
+        reconcileVoiceBinding()
+        play(.ready)
     }
 
     /// `app == nil` edits the global layer.
