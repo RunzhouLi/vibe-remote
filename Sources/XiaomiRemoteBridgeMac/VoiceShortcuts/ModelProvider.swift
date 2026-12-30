@@ -120,12 +120,12 @@ enum ModelProvider {
 
     static let claudeModelPrefix = "claude-code:"
 
-    /// Measured fastest and as accurate as Sonnet on the shortcut prompt; see 第七阶段
-    /// in docs/VOICE_SHORTCUTS.md.
-    static let defaultModel = claudeModelPrefix + "opus"
+    /// The user's choice for speed against token use; measurements in 第七阶段 of
+    /// docs/VOICE_SHORTCUTS.md.
+    static let defaultModel = claudeModelPrefix + "sonnet"
 
     /// Aliases the CLI resolves to the latest model of each family.
-    static let claudeModels = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")].map {
+    static let claudeModels = [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")].map {
         ModelInfo(id: claudeModelPrefix + $0.0, displayName: "Claude \($0.1) · Claude Code")
     }
 

@@ -74,7 +74,7 @@ final class ShortcutComposer: ObservableObject {
         let notes = [claude == nil ? nil : "使用本机 Claude Code", remote.note].compactMap { $0 }
         endpointNote = notes.isEmpty ? "没找到 Claude Code 或 Magpie，可以填写 OpenAI 兼容端点" : notes.joined(separator: "；")
         if !models.contains(where: { $0.id == settings.shortcutModel }) {
-            settings.shortcutModel = (models.first { $0.id == ModelProvider.defaultModel } ?? models.first { $0.id.contains("opus") } ?? models.first)?.id ?? ""
+            settings.shortcutModel = (models.first { $0.id == ModelProvider.defaultModel } ?? models.first { $0.id.contains("sonnet") } ?? models.first)?.id ?? ""
         }
     }
 

@@ -72,7 +72,7 @@ final class AppSettings: ObservableObject {
         static let pageKeysBecameScroll = "pageKeysBecameScroll"
         static let composeKeySeeded = "composeKeySeeded"
         static let shortcutModel = "shortcutModel"
-        static let opusBecameDefault = "opusBecameDefault"
+        static let claudeCodeBecameDefault = "claudeCodeBecameDefault"
         static let shortcutEndpoint = "shortcutEndpoint"
         static let shortcutConsentApps = "shortcutConsentApps"
     }
@@ -242,15 +242,14 @@ final class AppSettings: ObservableObject {
             }
             defaults.set(true, forKey: Keys.composeKeySeeded)
         }
-        // Sonnet used to be picked by default, and Magpie before Claude Code was
-        // offered. A model on the user's own endpoint is left alone.
-        if !defaults.bool(forKey: Keys.opusBecameDefault) {
-            let isOldDefault = !shortcutModel.hasPrefix(ModelProvider.claudeModelPrefix) || shortcutModel.hasSuffix(":sonnet")
-            if shortcutEndpoint.isEmpty, isOldDefault {
+        // Magpie was picked by default before Claude Code was offered. A Claude Code
+        // model or one on the user's own endpoint is left alone.
+        if !defaults.bool(forKey: Keys.claudeCodeBecameDefault) {
+            if shortcutEndpoint.isEmpty, !shortcutModel.hasPrefix(ModelProvider.claudeModelPrefix) {
                 shortcutModel = ModelProvider.defaultModel
                 defaults.set(shortcutModel, forKey: Keys.shortcutModel)
             }
-            defaults.set(true, forKey: Keys.opusBecameDefault)
+            defaults.set(true, forKey: Keys.claudeCodeBecameDefault)
         }
     }
 

@@ -2664,18 +2664,18 @@ do {
     let magpie = suite("magpie") { $0.set("auto/claude-opus-5-5", forKey: "shortcutModel") }
     let moved = AppSettings(defaults: magpie)
     let movedTo = moved.shortcutModel
-    moved.shortcutModel = "claude-code:sonnet"
+    moved.shortcutModel = "claude-code:opus"
     let haiku = AppSettings(defaults: suite("haiku") { $0.set("claude-code:haiku", forKey: "shortcutModel") })
     let endpoint = AppSettings(defaults: suite("endpoint") {
         $0.set("my-model", forKey: "shortcutModel")
         $0.set("https://example.com", forKey: "shortcutEndpoint")
     })
     check(
-        movedTo == "claude-code:opus" && AppSettings(defaults: magpie).shortcutModel == "claude-code:sonnet" &&
-            AppSettings(defaults: suite("fresh")).shortcutModel == "claude-code:opus" &&
+        movedTo == "claude-code:sonnet" && AppSettings(defaults: magpie).shortcutModel == "claude-code:opus" &&
+            AppSettings(defaults: suite("fresh")).shortcutModel == "claude-code:sonnet" &&
             haiku.shortcutModel == "claude-code:haiku" && endpoint.shortcutModel == "my-model" &&
             ModelProvider.claudeModels.first?.id == ModelProvider.defaultModel,
-        "compose: shortcuts move to Opus on Claude Code once; a model on the user's own endpoint stays"
+        "compose: shortcuts move to Sonnet on Claude Code once; a model on the user's own endpoint stays"
     )
 }
 
