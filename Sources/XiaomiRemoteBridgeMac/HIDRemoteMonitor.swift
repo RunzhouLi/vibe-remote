@@ -101,7 +101,7 @@ final class HIDRemoteMonitor {
     var onWheel: ((HoldWheel.Effect) -> Void)?
     /// A gesture bound to 「切换麦克风」 fired.
     var onToggleMicrophone: (() -> Void)?
-    /// A gesture bound to 「录制动作」 fired.
+    /// A gesture bound to 「语音操作」 fired.
     var onCompose: (() -> Void)?
     /// Every press goes here first; `true` means the open recorder overlay took it.
     var composeKeyDown: ((RemoteButton) -> Bool)?

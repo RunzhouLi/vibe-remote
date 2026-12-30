@@ -4,7 +4,7 @@ import Foundation
 private var passed = 0
 private var failed = 0
 
-private func check(_ condition: @autoclosure () -> Bool, _ name: String) {
+func check(_ condition: @autoclosure () -> Bool, _ name: String) {
     if condition() {
         passed += 1
         print("PASS \(name)")
@@ -2678,6 +2678,8 @@ do {
         "compose: shortcuts move to Sonnet on Claude Code once; a model on the user's own endpoint stays"
     )
 }
+
+await pilotTests()
 
 print("RESULT passed=\(passed) failed=\(failed)")
 if failed > 0 {

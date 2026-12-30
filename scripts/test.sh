@@ -19,6 +19,12 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/KeyGestureEngine.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/HoldWheel.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/ComposeFlow.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotStep.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotRun.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotFlow.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotMemory.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/ClaudeBrain.swift" \
+  "$ROOT/Tests/SelfTest/PilotTests.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppSettings.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/LaunchAtLoginManager.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceFunctionKeyLatch.swift" \

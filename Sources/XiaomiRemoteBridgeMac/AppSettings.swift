@@ -75,6 +75,8 @@ final class AppSettings: ObservableObject {
         static let claudeCodeBecameDefault = "claudeCodeBecameDefault"
         static let shortcutEndpoint = "shortcutEndpoint"
         static let shortcutConsentApps = "shortcutConsentApps"
+        static let pilotApps = "pilotApps"
+        static let pilotConversation = "pilotConversation"
     }
 
     private let defaults: UserDefaults
@@ -150,6 +152,18 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(shortcutConsentApps.sorted(), forKey: Keys.shortcutConsentApps) }
     }
 
+    /// Apps the user lets the pilot see and operate. Apart from the set above: this
+    /// one also covers acting at once and keeping the conversation.
+    @Published var pilotApps: Set<String> {
+        didSet { defaults.set(pilotApps.sorted(), forKey: Keys.pilotApps) }
+    }
+
+    /// The Claude Code conversation the pilot resumes after a restart.
+    var pilotConversation: String? {
+        get { defaults.string(forKey: Keys.pilotConversation) }
+        set { defaults.set(newValue, forKey: Keys.pilotConversation) }
+    }
+
     @Published private(set) var bindingLayers: ButtonBindingLayers {
         didSet {
             guard let data = try? JSONEncoder().encode(bindingLayers) else { return }
@@ -198,6 +212,7 @@ final class AppSettings: ObservableObject {
         shortcutModel = defaults.string(forKey: Keys.shortcutModel) ?? ""
         shortcutEndpoint = defaults.string(forKey: Keys.shortcutEndpoint) ?? ""
         shortcutConsentApps = Set(defaults.stringArray(forKey: Keys.shortcutConsentApps) ?? [])
+        pilotApps = Set(defaults.stringArray(forKey: Keys.pilotApps) ?? [])
         let legacyLayers = defaults.data(forKey: Keys.legacyButtonBindingLayers)
         bindingLayers = defaults.data(forKey: Keys.keyTriggerLayers)
             .flatMap { try? JSONDecoder().decode(ButtonBindingLayers.self, from: $0) }

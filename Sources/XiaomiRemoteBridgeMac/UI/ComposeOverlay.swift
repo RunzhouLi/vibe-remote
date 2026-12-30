@@ -24,7 +24,8 @@ final class ComposeRecorder: ObservableObject {
     private var deadline: DispatchWorkItem?
     private var subscriptions = Set<AnyCancellable>()
 
-    init(app: String, settings: AppSettings, onSave: @escaping (Recipe, KeyTrigger) -> Void, onClose: @escaping () -> Void) {
+    /// `recipe` was already carried out by the pilot and only needs a key.
+    init(app: String, recipe: Recipe? = nil, place: KeyTrigger? = nil, settings: AppSettings, onSave: @escaping (Recipe, KeyTrigger) -> Void, onClose: @escaping () -> Void) {
         self.settings = settings
         self.onSave = onSave
         self.onClose = onClose
@@ -43,6 +44,10 @@ final class ComposeRecorder: ObservableObject {
             recorders: Set(recorders),
             at: ProcessInfo.processInfo.systemUptime
         )
+        if let recipe {
+            composer.adopt(recipe)
+            flow.adopt(place: place, facts: facts)
+        }
         RemoteImageCatalog.prewarm()
         panel.host(ComposeCard(recorder: self, composer: composer))
         // Published values change after this fires, so the size is read a turn later.
@@ -251,7 +256,7 @@ final class ComposeRecorder: ObservableObject {
 
 /// Floats over the app being recorded without activating Vibe Remote, and takes
 /// the keyboard only when told to.
-private final class ComposePanel: NSPanel {
+final class ComposePanel: NSPanel {
     private var takesKeys = false
     private var content: NSView?
 

@@ -113,7 +113,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case volumeMute
     case playPause
     case toggleMicrophone
-    /// Opens the overlay that records an action in the app in front; see `ComposeFlow`.
+    /// Opens the bar that does what the user says in the app in front; see `PilotFlow`.
     case composeShortcut
 
     var id: String { rawValue }
@@ -139,7 +139,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .volumeMute: return "系统静音"
         case .playPause: return "播放 / 暂停"
         case .toggleMicrophone: return "切换麦克风"
-        case .composeShortcut: return "录制动作"
+        case .composeShortcut: return "语音操作"
         }
     }
 }

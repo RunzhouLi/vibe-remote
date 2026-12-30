@@ -193,6 +193,12 @@ final class ShortcutComposer: ObservableObject {
         session?.touch(at: Date())
     }
 
+    /// Takes a recipe the pilot has just carried out as one that passed its trial.
+    func adopt(_ recipe: Recipe) {
+        latest = recipe
+        trialPassed = true
+    }
+
     /// The recipe to bind; ends the session.
     func save() -> Recipe? {
         guard trialPassed, var recipe = latest else { return nil }

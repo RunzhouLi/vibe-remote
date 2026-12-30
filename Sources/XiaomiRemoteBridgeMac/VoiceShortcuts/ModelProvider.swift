@@ -303,10 +303,12 @@ final class ClaudeConversation {
         return url
     }()
 
+    static let projects = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+
     let id = UUID().uuidString.lowercased()
     private let projects: URL
 
-    init(projects: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")) {
+    init(projects: URL = ClaudeConversation.projects) {
         self.projects = projects
     }
 
@@ -314,9 +316,13 @@ final class ClaudeConversation {
         transcript().map { try? FileManager.default.removeItem(at: $0) }
     }
 
+    func transcript() -> URL? {
+        Self.transcript(id, in: projects)
+    }
+
     /// Present once a turn reached the CLI, even one that then failed, which is
     /// why it decides between starting and resuming.
-    func transcript() -> URL? {
+    static func transcript(_ id: String, in projects: URL = projects) -> URL? {
         let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appendingPathComponent(id + ".jsonl") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }

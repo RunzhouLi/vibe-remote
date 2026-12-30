@@ -93,6 +93,13 @@ struct ComposeFlow: Equatable {
 
     var isOpen: Bool { stage != .closed }
 
+    /// Starts from an action that has already been carried out, at choosing its key.
+    mutating func adopt(place: KeyTrigger?, facts: Facts) {
+        hasRecipe = true
+        home = .result
+        stage = (place.flatMap { places.contains($0) ? $0 : nil } ?? defaultPlace(facts)).map(Stage.place) ?? .passed
+    }
+
     /// `nil` while the model or a trial run works: the user has nothing to press.
     var nextDeadline: TimeInterval? {
         switch stage {
@@ -315,8 +322,8 @@ private extension KeyTrigger {
 /// Whether trying a recipe could do something that cannot be taken back.
 enum RecipeRisk {
     static let words = [
-        "发送", "提交", "发布", "删除", "移除", "支付", "付款", "购买", "下单", "转账",
-        "send", "submit", "publish", "post", "delete", "remove", "pay", "buy", "purchase", "transfer",
+        "发送", "提交", "发布", "删除", "移除", "支付", "付款", "购买", "下单", "转账", "发表", "结算",
+        "send", "submit", "publish", "post", "delete", "remove", "pay", "buy", "purchase", "transfer", "place your order", "place order", "checkout", "merge",
     ]
 
     /// `targets` are the full names of the elements it would act on now: a match
