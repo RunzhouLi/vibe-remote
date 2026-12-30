@@ -113,6 +113,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case volumeMute
     case playPause
     case toggleMicrophone
+    /// Opens the bar that does what the user says in the app in front; see `PilotFlow`.
+    case composeShortcut
 
     var id: String { rawValue }
 
@@ -137,6 +139,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .volumeMute: return "系统静音"
         case .playPause: return "播放 / 暂停"
         case .toggleMicrophone: return "切换麦克风"
+        case .composeShortcut: return "语音操作"
         }
     }
 }
@@ -490,7 +493,7 @@ struct ButtonBindingLayers: Equatable {
             .tap(.home): .preset(.appSwitcher),
             .tap(.volumeDown): .preset(.scrollDown),
             .tap(.menu): .preset(.disabled),
-            .tap(.tv): .preset(.disabled),
+            .tap(.tv): .preset(.composeShortcut),
             .hold(.tv): .preset(.toggleMicrophone),
         ],
         appOverrides: [

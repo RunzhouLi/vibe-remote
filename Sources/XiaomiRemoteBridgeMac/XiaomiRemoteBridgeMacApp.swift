@@ -60,6 +60,7 @@ private final class XiaomiRemoteBridgeAppDelegate: NSObject, NSApplicationDelega
             .receive(on: DispatchQueue.main)
             .sink { [weak self] note in (note.object as? String).map { self?.hud.show($0, seconds: 3) } }
             .store(in: &subscriptions)
+        model.onNotice = { [weak self] in self?.hud.show($0, seconds: 2.5) }
         configureStatusItem()
         installMainMenu()
         updates.start()

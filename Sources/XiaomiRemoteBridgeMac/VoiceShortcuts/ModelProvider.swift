@@ -120,6 +120,10 @@ enum ModelProvider {
 
     static let claudeModelPrefix = "claude-code:"
 
+    /// The user's choice for speed against token use; measurements in 第七阶段 of
+    /// docs/VOICE_SHORTCUTS.md.
+    static let defaultModel = claudeModelPrefix + "sonnet"
+
     /// Aliases the CLI resolves to the latest model of each family.
     static let claudeModels = [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")].map {
         ModelInfo(id: claudeModelPrefix + $0.0, displayName: "Claude \($0.1) · Claude Code")
@@ -226,38 +230,43 @@ enum ModelProvider {
     /// Runs off the main thread; the prompt goes through stdin so a large
     /// snapshot never meets the argument length limit.
     private static func runClaude(_ executable: URL, arguments: [String], input: String) async throws -> (stdout: Data, stderr: String) {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                let stdin = Pipe()
-                let stdout = Pipe()
-                let stderr = Pipe()
-                process.executableURL = executable
-                process.arguments = arguments
-                process.currentDirectoryURL = ClaudeConversation.directory
-                // An npm install is a node script; node sits next to it.
-                var environment = ProcessInfo.processInfo.environment
-                environment["PATH"] = executable.deletingLastPathComponent().path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
-                process.environment = environment
-                process.standardInput = stdin
-                process.standardOutput = stdout
-                process.standardError = stderr
-                do {
-                    try process.run()
-                } catch {
-                    return continuation.resume(throwing: ModelError.claude(error.localizedDescription))
+        try Task.checkCancellation()
+        let process = Process()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let stdin = Pipe()
+                    let stdout = Pipe()
+                    let stderr = Pipe()
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.currentDirectoryURL = ClaudeConversation.directory
+                    // An npm install is a node script; node sits next to it.
+                    var environment = ProcessInfo.processInfo.environment
+                    environment["PATH"] = executable.deletingLastPathComponent().path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
+                    process.environment = environment
+                    process.standardInput = stdin
+                    process.standardOutput = stdout
+                    process.standardError = stderr
+                    do {
+                        try process.run()
+                    } catch {
+                        return continuation.resume(throwing: ModelError.claude(error.localizedDescription))
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 180) { if process.isRunning { process.terminate() } }
+                    stdin.fileHandleForWriting.write(Data(input.utf8))
+                    try? stdin.fileHandleForWriting.close()
+                    let out = stdout.fileHandleForReading.readDataToEndOfFile()
+                    let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    process.waitUntilExit()
+                    guard process.terminationReason == .exit else {
+                        return continuation.resume(throwing: ModelError.claude("3 分钟内没有返回"))
+                    }
+                    continuation.resume(returning: (out, err.trimmingCharacters(in: .whitespacesAndNewlines)))
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 180) { if process.isRunning { process.terminate() } }
-                stdin.fileHandleForWriting.write(Data(input.utf8))
-                try? stdin.fileHandleForWriting.close()
-                let out = stdout.fileHandleForReading.readDataToEndOfFile()
-                let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                process.waitUntilExit()
-                guard process.terminationReason == .exit else {
-                    return continuation.resume(throwing: ModelError.claude("3 分钟内没有返回"))
-                }
-                continuation.resume(returning: (out, err.trimmingCharacters(in: .whitespacesAndNewlines)))
             }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
     }
 
@@ -294,10 +303,12 @@ final class ClaudeConversation {
         return url
     }()
 
+    static let projects = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+
     let id = UUID().uuidString.lowercased()
     private let projects: URL
 
-    init(projects: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")) {
+    init(projects: URL = ClaudeConversation.projects) {
         self.projects = projects
     }
 
@@ -305,9 +316,13 @@ final class ClaudeConversation {
         transcript().map { try? FileManager.default.removeItem(at: $0) }
     }
 
+    func transcript() -> URL? {
+        Self.transcript(id, in: projects)
+    }
+
     /// Present once a turn reached the CLI, even one that then failed, which is
     /// why it decides between starting and resuming.
-    func transcript() -> URL? {
+    static func transcript(_ id: String, in projects: URL = projects) -> URL? {
         let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appendingPathComponent(id + ".jsonl") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }

@@ -18,6 +18,13 @@ xcrun swiftc \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceShortcuts/CuaScriptHost.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/KeyGestureEngine.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/HoldWheel.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/ComposeFlow.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotStep.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotRun.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotFlow.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/PilotMemory.swift" \
+  "$ROOT/Sources/XiaomiRemoteBridgeMac/Pilot/ClaudeBrain.swift" \
+  "$ROOT/Tests/SelfTest/PilotTests.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/AppSettings.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/LaunchAtLoginManager.swift" \
   "$ROOT/Sources/XiaomiRemoteBridgeMac/VoiceFunctionKeyLatch.swift" \
@@ -73,6 +80,12 @@ for window_root in "$UI_DIR/Onboarding/SetupView.swift" "$UI_DIR/Main/MainView.s
   fi
 done
 print "PASS UI performs no synchronous remote-image decoding from view bodies"
+
+if rg -l 'NSVisualEffectView\(' "$ROOT/Sources/XiaomiRemoteBridgeMac" | rg -v '/WindowBackdrop\.swift$'; then
+  print -u2 "FAIL floating panels must use HUDBackground; rounding a glass view's layer leaves square corners in its shadow"
+  exit 1
+fi
+print "PASS floating panels share one rounded glass background"
 
 BLUETOOTH_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/XiaomiBluetoothBridge.swift"
 for required_model_gate in \

@@ -51,7 +51,7 @@ enum KeyboardInjector {
 
         switch action {
         // HIDRemoteMonitor hands the microphone switch to the app; it is never a keystroke.
-        case .disabled, .toggleMicrophone:
+        case .disabled, .toggleMicrophone, .composeShortcut:
             return true
         case .escape:
             postKey(code: 53)
@@ -156,6 +156,49 @@ enum KeyboardInjector {
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
         }
+        return true
+    }
+
+    /// Types text with no key behind it, so it can trigger no shortcut. An event is
+    /// said to deliver only its first 20 UTF-16 units, so longer text goes in parts.
+    static func insert(_ text: String) -> Bool {
+        guard isAccessibilityTrusted, let source = CGEventSource(stateID: .hidSystemState) else { return false }
+        let parts = text.reduce(into: [""]) { parts, character in
+            if parts[parts.count - 1].utf16.count + character.utf16.count > 20 { parts.append("") }
+            parts[parts.count - 1].append(character)
+        }
+        let events = parts.flatMap { part in
+            [true, false].compactMap { isDown -> CGEvent? in
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown)
+                let units = Array(part.utf16)
+                event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                event?.flags = []
+                event?.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+                return event
+            }
+        }
+        guard events.count == parts.count * 2 else { return false }
+        events.forEach { $0.post(tap: .cghidEventTap) }
+        return true
+    }
+
+    /// A left click at a point in top-left screen coordinates; the pointer goes back
+    /// to where it was.
+    static func click(at point: CGPoint) -> Bool {
+        guard isAccessibilityTrusted,
+              let source = CGEventSource(stateID: .hidSystemState),
+              let home = CGEvent(source: source)?.location
+        else { return false }
+        let events = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp].compactMap {
+            CGEvent(mouseEventSource: source, mouseType: $0, mouseCursorPosition: point, mouseButton: .left)
+        }
+        guard events.count == 3 else { return false }
+        events.forEach { event in
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+            event.post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        CGWarpMouseCursorPosition(home)
         return true
     }
 

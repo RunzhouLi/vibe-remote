@@ -4,7 +4,7 @@ import Foundation
 private var passed = 0
 private var failed = 0
 
-private func check(_ condition: @autoclosure () -> Bool, _ name: String) {
+func check(_ condition: @autoclosure () -> Bool, _ name: String) {
     if condition() {
         passed += 1
         print("PASS \(name)")
@@ -1001,7 +1001,7 @@ check(
         .tap(.home): .preset(.appSwitcher),
         .tap(.volumeDown): .preset(.scrollDown),
         .tap(.menu): .preset(.disabled),
-        .tap(.tv): .preset(.disabled),
+        .tap(.tv): .preset(.composeShortcut),
         .hold(.tv): .preset(.toggleMicrophone),
     ] && ButtonBindingLayers.defaults.appOverrides == [
         "com.anthropic.claudefordesktop": [
@@ -1013,7 +1013,7 @@ check(
             .hold(.back): .builtinRecipe("claude.newSessionInFolder"),
         ],
     ],
-    "default global layer leaves Menu and TV taps off, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat, recent sessions and new session in a folder"
+    "default global layer leaves Menu taps off, a TV tap records an action, hold TV toggles the microphone, and the Claude layer seeds ⌘D plus model, effort, side chat, recent sessions and new session in a folder"
 )
 let claudeApp = ButtonBindingLayers.claudeDesktopBundleID
 let defaultLayers = ButtonBindingLayers.defaults
@@ -2394,6 +2394,292 @@ check(
         VoiceContinuation.carriesOver(heldFor: 60),
     "voice limit: the countdown runs 10…1 before the cut, and letting go in it keeps the chord for a fresh press"
 )
+
+do {
+    let node = AXNode(role: "AXButton", title: "新建", path: "0.1")
+    let session = ShortcutSession(app: "a", appName: "A", request: "r", snapshot: [node], now: Date())
+    session.recordAnswer(ToolCall(id: "1", type: "function", function: .init(name: "save_recipe", arguments: "{}")), recipe: nil)
+    session.recordFeedback(results: "将作用于 AXButton「me@example.com 1234567」", said: "不对", at: Date())
+    let sent = session.messages.compactMap(\.content).joined()
+    var moved = node
+    moved.focused = true
+    let menu = AXNode(role: "AXMenuItem", title: "Opus", path: "0.2")
+    check(
+        !sent.contains("me@example.com") && !sent.contains("1234567") && sent.contains("<email>") &&
+            !session.isStale(against: [moved]) && session.isStale(against: [node, menu]),
+        "shortcuts: results are masked before the model sees them, and only a changed set of elements is worth sending again"
+    )
+}
+
+// MARK: Recording an action from the remote
+do {
+    let buttons = RemoteButton.allCases
+    let recorder = KeyTrigger.tap(.tv)
+    let nothing = ComposeFlow.Facts()
+    let said = ComposeFlow.Facts(hasText: true)
+    let occupied = ComposeFlow.Facts(isOccupied: { [.tap(.menu), .hold(.tv)].contains($0) })
+    func opened() -> ComposeFlow { ComposeFlow(buttons: buttons, recorders: [recorder], at: 0) }
+    /// A flow showing a recipe that has not been tried.
+    func atResult() -> ComposeFlow {
+        var flow = opened()
+        _ = flow.keyDown(.ok, at: 1, facts: said)
+        _ = flow.finished(.recipe, turn: 1, at: 2)
+        return flow
+    }
+    func atPlace() -> ComposeFlow {
+        var flow = atResult()
+        _ = flow.keyDown(.ok, at: 3, facts: nothing)
+        flow.ran(true, at: 4)
+        _ = flow.keyDown(.ok, at: 5, facts: occupied)
+        return flow
+    }
+
+    var flow = opened()
+    let empty = flow.keyDown(.ok, at: 1, facts: nothing)
+    let submit = flow.keyDown(.ok, at: 1, facts: said)
+    let working = flow.stage
+    let consent = flow.finished(.needsConsent, turn: 1, at: 2)
+    let asked = flow.stage
+    let agreed = flow.keyDown(.ok, at: 3, facts: nothing)
+    check(
+        empty == nil && submit == .submit(turn: 1) && working == .generating && consent == nil &&
+            asked == .consent && agreed == .consent(turn: 1) && flow.stage == .generating,
+        "compose: OK sends only when there are words, and the first send in an app waits for consent"
+    )
+
+    flow = atResult()
+    let shown = flow.stage
+    let tried = flow.keyDown(.ok, at: 3, facts: nothing)
+    let duringRun = [RemoteButton.ok, .back, .microphone, .left].map { flow.keyDown($0, at: 3.5, facts: nothing) }
+    flow.ran(true, at: 4)
+    let passed = flow.stage
+    let toPlace = flow.keyDown(.ok, at: 5, facts: occupied)
+    let first = flow.stage
+    let save = flow.keyDown(.ok, at: 6, facts: occupied)
+    check(
+        shown == .result && tried == .run && duringRun.allSatisfy { $0 == nil } && passed == .passed &&
+            toPlace == nil && first == .place(.doubleTap(.menu)) && save == .save(.doubleTap(.menu)),
+        "compose: result, trial, place, save; nothing interrupts a trial, and the first free gesture on a key that does not repeat is offered"
+    )
+
+    flow = atPlace()
+    _ = flow.keyDown(.left, at: 6, facts: occupied)
+    let guarded = flow.keyDown(.ok, at: 6, facts: occupied)
+    let confirming = flow.stage
+    _ = flow.keyDown(.back, at: 6, facts: occupied)
+    let backed = flow.stage
+    _ = flow.keyDown(.ok, at: 6, facts: occupied)
+    let replaced = flow.keyDown(.ok, at: 6, facts: occupied)
+    check(
+        guarded == nil && confirming == .confirmReplace(.tap(.menu)) && backed == .place(.tap(.menu)) && replaced == .save(.tap(.menu)),
+        "compose: an occupied gesture is replaced only after a second OK"
+    )
+
+    flow = atPlace()
+    let moves: [(RemoteButton, KeyTrigger)] = [
+        (.right, .hold(.menu)), (.right, .hold(.menu)), (.up, .hold(.volumeDown)), (.home, .hold(.home)),
+        (.power, .tap(.power)), (.up, .tap(.power)), (.tv, .doubleTap(.tv)),
+    ]
+    let landed = moves.map { key, _ -> ComposeFlow.Stage in
+        _ = flow.keyDown(key, at: 7, facts: nothing)
+        return flow.stage
+    }
+    check(
+        landed == moves.map { .place($0.1) } && !flow.places.contains(recorder) && flow.places.allSatisfy { $0.button != .microphone } &&
+            !flow.places.contains(.hold(.power)),
+        "compose: arrows walk the gestures and stop at the edges, other keys jump to themselves, and the voice key and the recorder's own gesture are not offered"
+    )
+
+    flow = opened()
+    _ = flow.keyDown(.ok, at: 1, facts: said)
+    _ = flow.keyDown(.microphone, at: 2, facts: nothing)
+    let late = flow.finished(.recipe, turn: 1, at: 3)
+    let talking = flow.stage
+    _ = flow.keyDown(.back, at: 4, facts: nothing)
+    let returned = flow.stage
+    check(
+        late == nil && talking == .describe && returned == .result,
+        "compose: a recipe that arrives while the user is talking waits, and back shows it"
+    )
+
+    flow = opened()
+    _ = flow.keyDown(.ok, at: 1, facts: said)
+    _ = flow.keyDown(.microphone, at: 2, facts: nothing)
+    let second = flow.keyDown(.ok, at: 3, facts: said)
+    let stale = [flow.finished(.asked(options: 3), turn: 1, at: 4), flow.finished(.recipe, turn: 1, at: 4)]
+    let waiting = flow.stage
+    let highlight = flow.finished(.asked(options: 3), turn: 2, at: 5)
+    let question = flow.stage
+    let up = flow.keyDown(.up, at: 6, facts: nothing)
+    let pick = flow.keyDown(.ok, at: 7, facts: nothing)
+    check(
+        second == .submit(turn: 2) && stale == [nil, nil] && waiting == .generating && highlight == .highlight(0) &&
+            question == .ask(0) && up == .highlight(2) && pick == .pick(2, turn: 3),
+        "compose: a reply to an earlier turn never moves the overlay, and the question's options wrap around"
+    )
+
+    // A second request still out while the user looks at the first recipe.
+    flow = atResult()
+    _ = flow.keyDown(.microphone, at: 3, facts: nothing)
+    _ = flow.keyDown(.ok, at: 4, facts: said)
+    _ = flow.keyDown(.back, at: 5, facts: nothing)
+    _ = flow.keyDown(.back, at: 5, facts: nothing)
+    let looking = flow.stage
+    let nudged = flow.keyDown(.left, at: 6, facts: nothing)
+    let notRun = flow.keyDown(.ok, at: 6, facts: nothing)
+    let waitsAgain = flow.stage
+    _ = flow.finished(.recipe, turn: 2, at: 7)
+    let runs = flow.keyDown(.ok, at: 8, facts: nothing)
+    check(
+        looking == .result && nudged == nil && notRun == nil && waitsAgain == .generating && runs == .run,
+        "compose: the older recipe cannot be run or moved while its replacement is on the way"
+    )
+
+    flow = opened()
+    _ = flow.keyDown(.ok, at: 1, facts: said)
+    _ = flow.keyDown(.back, at: 2, facts: nothing)
+    _ = flow.keyDown(.ok, at: 3, facts: said)
+    _ = flow.finished(.recipe, turn: 1, at: 4)
+    _ = flow.finished(.said, turn: 2, at: 5)
+    let kept = flow.keyDown(.back, at: 6, facts: nothing)
+    check(kept == nil && flow.stage == .result, "compose: a recipe from an earlier turn is still there to go back to")
+
+    flow = opened()
+    _ = flow.keyDown(.ok, at: 1, facts: said)
+    _ = flow.keyDown(.back, at: 2, facts: nothing)
+    let lateConsent = flow.finished(.needsConsent, turn: 1, at: 3)
+    let cleared = flow.keyDown(.back, at: 4, facts: said)
+    let closed = flow.keyDown(.back, at: 5, facts: nothing)
+    check(
+        lateConsent == .declineConsent && cleared == .clearText && closed == .close && !flow.isOpen &&
+            flow.keyDown(.ok, at: 6, facts: said) == nil,
+        "compose: backing out before the consent question declines it; back clears the words, then closes"
+    )
+
+    flow = atResult()
+    let risky = flow.keyDown(.ok, at: 3, facts: ComposeFlow.Facts(isRisky: true))
+    let warned = flow.stage
+    let confirmed = flow.keyDown(.ok, at: 4, facts: ComposeFlow.Facts(isRisky: true))
+    var scripted = atResult()
+    let blocked = scripted.keyDown(.ok, at: 3, facts: ComposeFlow.Facts(isRisky: true, hasScript: true))
+    check(
+        risky == nil && warned == .confirmRun && confirmed == .run && blocked == nil && scripted.stage == .result,
+        "compose: a risky trial needs a second OK, and a script never runs from the overlay"
+    )
+
+    flow = atPlace()
+    flow.recipeChanged(at: 6)
+    var unrun = atResult()
+    _ = unrun.keyDown(.ok, at: 3, facts: nothing)
+    unrun.ran(nil, at: 4)
+    var aimed = atResult()
+    check(
+        flow.stage == .result && unrun.stage == .result && aimed.keyDown(.left, at: 3, facts: nothing) == .retarget(.left),
+        "compose: a recipe that changed must be tried again before it is saved"
+    )
+
+    flow = opened()
+    flow.touch(at: 100)
+    let early = flow.tick(at: 219)
+    let idle = flow.tick(at: 220)
+    var busy = opened()
+    _ = busy.keyDown(.ok, at: 1, facts: said)
+    check(early == nil && idle == .close && busy.nextDeadline == nil, "compose: two idle minutes close it, except while the model works")
+
+    let risks: [(RecipeStep, Bool)] = [
+        (.press(ElementMatch(role: "AXButton", titleContains: ["发送"])), true),
+        (.press(ElementMatch(role: "AXButton", descriptionContains: ["Submit reply"])), true),
+        (.press(ElementMatch(role: "AXButton", titleContains: ["新建会话"])), false),
+        (.keys(KeyChord(keyCode: 36, keyLabel: "Return", modifiers: .command)), true),
+        (.keys(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command)), false),
+        (.ifExists(ElementMatch(role: "AXButton"), then: [.selectMenuItem(["编辑", "移除"])], else: []), true),
+    ]
+    check(
+        risks.allSatisfy { RecipeRisk.isRisky(Recipe(app: "a", name: "动作", steps: [$0.0]), targets: []) == $0.1 } &&
+            RecipeRisk.isRisky(Recipe(app: "a", name: "动作", steps: [.press(ElementMatch(role: "AXButton", identifier: "b1"))]), targets: ["", "发送消息"]),
+        "compose: sending, deleting, paying and Return count as risky, at any depth and by the target's full name"
+    )
+
+    let origin = CGRect(x: 100, y: 100, width: 20, height: 20)
+    let frames = [
+        1: origin,
+        2: CGRect(x: 160, y: 100, width: 20, height: 20),
+        3: CGRect(x: 130, y: 160, width: 20, height: 20),
+        4: CGRect(x: 100, y: 40, width: 20, height: 20),
+    ]
+    check(
+        Retargeting.neighbours(of: origin, in: frames, direction: .right) == [2, 3] &&
+            Retargeting.neighbours(of: origin, in: frames, direction: .up) == [3] &&
+            Retargeting.neighbours(of: origin, in: frames, direction: .down) == [4] &&
+            Retargeting.neighbours(of: origin, in: frames, direction: .left) == [],
+        "compose: an arrow finds elements on that side, the straightest first"
+    )
+
+    let nodes = [
+        AXNode(role: "AXButton", title: "模型：Opus 5.6", path: "0.0"),
+        AXNode(role: "AXButton", title: "新建", identifier: "new", path: "0.1"),
+        AXNode(role: "AXButton", title: "新建文件夹", path: "0.2"),
+        AXNode(role: "AXButton", description: "更多", path: "0.3"),
+        AXNode(role: "AXButton", description: "更多", path: "0.4"),
+    ]
+    check(
+        Retargeting.match(for: 0, in: nodes) == ElementMatch(role: "AXButton", titleContains: ["模型"]) &&
+            Retargeting.match(for: 1, in: nodes) == ElementMatch(role: "AXButton", identifier: "new") &&
+            Retargeting.match(for: 2, in: nodes) == ElementMatch(role: "AXButton", titleContains: ["新建文件夹"]) &&
+            Retargeting.match(for: 3, in: nodes) == nil,
+        "compose: a neighbour's match finds only it, drops the changing part of a title, and is refused when nothing tells it apart"
+    )
+    let press = RecipeStep.press(ElementMatch(role: "AXButton"))
+    let chord = RecipeStep.keys(KeyChord(keyCode: 2, keyLabel: "D", modifiers: .command))
+    check(
+        Retargeting.pressIndex(in: [chord, press]) == 1 && Retargeting.pressIndex(in: [press, press]) == nil &&
+            Retargeting.pressIndex(in: [chord]) == nil && Retargeting.pressIndex(in: [.repeatSteps(max: 2, until: nil, steps: [press]), press]) == nil,
+        "compose: arrows move the target only when the recipe has one plain click"
+    )
+}
+do {
+    let name = "XiaomiRemoteBridgeMacSelfTest.compose.\(UUID().uuidString)"
+    func suite(_ suffix: String, _ prepare: (UserDefaults) -> Void = { _ in }) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: name + suffix)!
+        prepare(defaults)
+        return defaults
+    }
+    let suffixes = ["fresh", "off", "used", "magpie", "haiku", "endpoint"]
+    defer { suffixes.forEach { UserDefaults().removePersistentDomain(forName: name + $0) } }
+    func layers(_ tv: ButtonBinding) -> Data {
+        try! JSONEncoder().encode(ButtonBindingLayers(global: [.tap(.tv): tv], appOverrides: [:]))
+    }
+    let off = suite("off") { $0.set(layers(.preset(.disabled)), forKey: "keyTriggerLayers") }
+    let seeded = AppSettings(defaults: off)
+    let gained = seeded.bindingLayers.global[.tap(.tv)]
+    seeded.setBinding(.preset(.disabled), for: .tap(.tv), app: nil)
+    let used = AppSettings(defaults: suite("used") { $0.set(layers(.preset(.playPause)), forKey: "keyTriggerLayers") })
+    check(
+        AppSettings(defaults: suite("fresh")).bindingLayers.global[.tap(.tv)] == .preset(.composeShortcut) &&
+            gained == .preset(.composeShortcut) && AppSettings(defaults: off).bindingLayers.global[.tap(.tv)] == .preset(.disabled) &&
+            used.bindingLayers.global[.tap(.tv)] == .preset(.playPause),
+        "compose: an unused TV tap opens the recorder once, a used one is kept, and switching it off again lasts"
+    )
+
+    let magpie = suite("magpie") { $0.set("auto/claude-opus-5-5", forKey: "shortcutModel") }
+    let moved = AppSettings(defaults: magpie)
+    let movedTo = moved.shortcutModel
+    moved.shortcutModel = "claude-code:opus"
+    let haiku = AppSettings(defaults: suite("haiku") { $0.set("claude-code:haiku", forKey: "shortcutModel") })
+    let endpoint = AppSettings(defaults: suite("endpoint") {
+        $0.set("my-model", forKey: "shortcutModel")
+        $0.set("https://example.com", forKey: "shortcutEndpoint")
+    })
+    check(
+        movedTo == "claude-code:sonnet" && AppSettings(defaults: magpie).shortcutModel == "claude-code:opus" &&
+            AppSettings(defaults: suite("fresh")).shortcutModel == "claude-code:sonnet" &&
+            haiku.shortcutModel == "claude-code:haiku" && endpoint.shortcutModel == "my-model" &&
+            ModelProvider.claudeModels.first?.id == ModelProvider.defaultModel,
+        "compose: shortcuts move to Sonnet on Claude Code once; a model on the user's own endpoint stays"
+    )
+}
+
+await pilotTests()
 
 print("RESULT passed=\(passed) failed=\(failed)")
 if failed > 0 {

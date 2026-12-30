@@ -46,12 +46,13 @@ enum AXTree {
     }
 
     /// The path `recipe` would take on the screen as it is now, without doing
-    /// anything, and the frames of the elements it would act on.
-    static func precheck(_ recipe: Recipe) -> (lines: [PlanLine], frames: [CGRect]) {
+    /// anything, and the frames and full names of the elements it would act on.
+    static func precheck(_ recipe: Recipe) -> (lines: [PlanLine], frames: [CGRect], names: [String]) {
         let live = read(app: recipe.app)
         let lines = RecipePlanner.plan(recipe.steps, on: live?.nodes ?? [])
         let frames = live.map { live in lines.compactMap { $0.target.flatMap { frame(of: live.elements[$0]) } } } ?? []
-        return (lines, frames)
+        let names = live.map { live in lines.compactMap(\.target).flatMap { [live.nodes[$0].title, live.nodes[$0].description] } } ?? []
+        return (lines, frames, names)
     }
 
     /// How many elements `match` finds in the front window now, and where they are.
@@ -61,6 +62,24 @@ enum AXTree {
         return (hits.count, hits.compactMap { frame(of: live.elements[$0]) })
     }
 
+    /// The nearest element in `direction` from the one `match` finds that a match
+    /// can single out, looking only at what the window shows.
+    static func neighbour(app bundleID: String, of match: ElementMatch, direction: ComposeFlow.Direction) -> (node: AXNode, match: ElementMatch)? {
+        guard let live = read(app: bundleID),
+              let window = live.elements.first.flatMap(frame),
+              let current = live.nodes.firstIndex(where: match.matches),
+              let origin = frame(of: live.elements[current])
+        else { return nil }
+        let frames = live.nodes.indices
+            .filter { $0 != current && live.nodes[$0].isActionable && live.nodes[$0].enabled }
+            .compactMap { index in frame(of: live.elements[index]).map { (index, $0) } }
+            .filter { $0.1.width > 1 && $0.1.height > 1 && window.contains(CGPoint(x: $0.1.midX, y: $0.1.midY)) }
+        return Retargeting.neighbours(of: origin, in: Dictionary(uniqueKeysWithValues: frames), direction: direction)
+            .lazy
+            .compactMap { index in Retargeting.match(for: index, in: live.nodes).map { (live.nodes[index], $0) } }
+            .first
+    }
+
     /// Runs a recipe. Call off the main thread: steps wait for the app to redraw.
     static func run(_ recipe: Recipe, shipped: Bool) -> RecipeRun {
         let run = RecipeRunner(driver: LiveDriver(app: recipe.app), recipe: recipe, shipped: shipped).execute()
@@ -68,7 +87,7 @@ enum AXTree {
         return run
     }
 
-    fileprivate static func root(_ bundleID: String) -> AXUIElement? {
+    static func root(_ bundleID: String) -> AXUIElement? {
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
@@ -83,18 +102,21 @@ enum AXTree {
         var elements: [AXUIElement] = []
         func visit(_ element: AXUIElement, path: String, depth: Int) {
             guard depth <= maxDepth, nodes.count < maxNodes else { return }
+            let read = values(element, walked)
+            let role = read[0] as? String ?? "?"
             nodes.append(AXNode(
-                role: string(element, kAXRoleAttribute) ?? "?",
-                subrole: string(element, kAXSubroleAttribute),
-                title: string(element, kAXTitleAttribute) ?? "",
-                description: string(element, kAXDescriptionAttribute) ?? "",
-                identifier: string(element, kAXIdentifierAttribute),
-                enabled: (value(element, kAXEnabledAttribute) as? Bool) ?? true,
+                role: role,
+                subrole: read[1] as? String,
+                title: read[2] as? String ?? "",
+                description: read[3] as? String ?? "",
+                identifier: read[4] as? String,
+                enabled: read[5] as? Bool ?? true,
                 path: path,
-                focused: focusChain.contains { CFEqual($0, element) }
+                focused: focusChain.contains { CFEqual($0, element) },
+                checked: [kAXCheckBoxRole, kAXRadioButtonRole].contains(role) ? (value(element, kAXValueAttribute) as? Int).map { $0 != 0 } : nil
             ))
             elements.append(element)
-            children(element).enumerated().forEach { visit($1, path: "\(path).\($0)", depth: depth + 1) }
+            (read[6] as? [AXUIElement] ?? []).enumerated().forEach { visit($1, path: "\(path).\($0)", depth: depth + 1) }
         }
         visit(window, path: "0", depth: 0)
         return Live(nodes: nodes, elements: elements)
@@ -108,7 +130,7 @@ enum AXTree {
     }
 
     /// In AppKit's bottom-left screen coordinates.
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    static func frame(of element: AXUIElement) -> CGRect? {
         var point = CGPoint.zero
         var size = CGSize.zero
         guard let position = value(element, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
@@ -120,30 +142,44 @@ enum AXTree {
         return CGRect(x: point.x, y: primary.frame.maxY - point.y - size.height, width: size.width, height: size.height)
     }
 
-    fileprivate static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         return value
     }
 
-    fileprivate static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    private static let walked = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+        kAXIdentifierAttribute, kAXEnabledAttribute, kAXChildrenAttribute,
+    ]
+
+    /// Several attributes in one round trip to the app, in order; an attribute the
+    /// element lacks comes back as an error value, which no cast accepts.
+    private static func values(_ element: AXUIElement, _ attributes: [String]) -> [AnyObject?] {
+        var values: CFArray?
+        AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values)
+        guard let read = values as? [AnyObject], read.count == attributes.count else { return attributes.map { value(element, $0) } }
+        return read
+    }
+
+    static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         value(element, attribute) as? String
     }
 
-    fileprivate static func children(_ element: AXUIElement) -> [AXUIElement] {
+    static func children(_ element: AXUIElement) -> [AXUIElement] {
         (value(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
     }
 
-    fileprivate static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = value(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 }
 
 /// Drives the real app. Indexes refer to the latest `read()`.
-private final class LiveDriver: RecipeDriver {
-    private let app: String
-    private var elements: [AXUIElement] = []
+class LiveDriver: RecipeDriver {
+    var app: String
+    private(set) var elements: [AXUIElement] = []
 
     init(app: String) {
         self.app = app
@@ -186,15 +222,9 @@ private final class LiveDriver: RecipeDriver {
 
     /// Walks the menu bar by titles, or a menu that is already open.
     func selectMenuItem(_ path: [String]) -> String? {
-        guard let root = AXTree.root(app) else { return "读不到这个应用" }
-        let bar = AXTree.element(root, kAXMenuBarAttribute).map { [$0] } ?? []
-        let open = AXTree.children(root).filter { AXTree.string($0, kAXRoleAttribute) == kAXMenuRole }
-        for start in [bar, open] where !start.isEmpty {
-            if let item = descend(from: start, path: path) {
-                return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success ? nil : "选择菜单项被拒绝"
-            }
-        }
-        return "找不到菜单「\(path.joined(separator: " › "))」"
+        guard AXTree.root(app) != nil else { return "读不到这个应用" }
+        guard let item = menuItem(path)?.element else { return "找不到菜单「\(path.joined(separator: " › "))」" }
+        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success ? nil : "选择菜单项被拒绝"
     }
 
     func isRunning(_ bundleID: String) -> Bool {
@@ -223,7 +253,19 @@ private final class LiveDriver: RecipeDriver {
 
     /// Each path title picks the matching item among the menu items under the
     /// current level, looking through the menu that holds them.
-    private func descend(from level: [AXUIElement], path: [String]) -> AXUIElement? {
+    /// The full titles of the item `selectMenuItem` would choose.
+    func menuPath(_ path: [String]) -> [String]? {
+        menuItem(path)?.titles
+    }
+
+    private func menuItem(_ path: [String]) -> (element: AXUIElement, titles: [String])? {
+        guard let root = AXTree.root(app) else { return nil }
+        let bar = AXTree.element(root, kAXMenuBarAttribute).map { [$0] } ?? []
+        let open = AXTree.children(root).filter { AXTree.string($0, kAXRoleAttribute) == kAXMenuRole }
+        return [bar, open].lazy.filter { !$0.isEmpty }.compactMap { self.descend(from: $0, path: path) }.first
+    }
+
+    private func descend(from level: [AXUIElement], path: [String]) -> (element: AXUIElement, titles: [String])? {
         guard let title = path.first else { return nil }
         let items = level.flatMap { element -> [AXUIElement] in
             AXTree.children(element).flatMap { child in
@@ -233,9 +275,10 @@ private final class LiveDriver: RecipeDriver {
         // An exact title wins, so "显示" picks the View menu rather than "显示历史记录".
         let titled = items.map { ($0, AXTree.string($0, kAXTitleAttribute) ?? "") }
         guard let item = (titled.first { $0.1.caseInsensitiveCompare(title) == .orderedSame }
-            ?? titled.first { $0.1.localizedCaseInsensitiveContains(title) })?.0
+            ?? titled.first { $0.1.localizedCaseInsensitiveContains(title) })
         else { return nil }
-        return path.count == 1 ? item : descend(from: [item], path: Array(path.dropFirst()))
+        guard path.count > 1 else { return (item.0, [item.1]) }
+        return descend(from: [item.0], path: Array(path.dropFirst())).map { ($0.element, [item.1] + $0.titles) }
     }
 }
 

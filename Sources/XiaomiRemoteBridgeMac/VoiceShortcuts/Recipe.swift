@@ -13,6 +13,8 @@ struct AXNode: Codable, Equatable {
     let path: String
     /// Holds keyboard focus or contains the element that does, as read.
     var focused = false
+    /// Whether a checkbox or radio button is on.
+    var checked: Bool?
 
     /// Roles a recipe can act on; the model only sees these.
     static let actionableRoles: Set<String> = [
@@ -34,11 +36,17 @@ struct AXNode: Codable, Equatable {
     /// named containers around text inputs. Two inputs that look alike (a main and a
     /// side chat) are told apart by the container focus is in.
     static func forModel(_ nodes: [AXNode]) -> [AXNode] {
+        shownToModel(nodes).map { nodes[$0].forModel }
+    }
+
+    /// Which of `nodes` those are.
+    static func shownToModel(_ nodes: [AXNode]) -> [Int] {
         let inputs = nodes.filter { editableRoles.contains($0.role) }.map(\.path)
-        let shown = nodes.filter { node in
-            node.isActionable || node.focused || (node.hasName && inputs.contains { $0.hasPrefix(node.path + ".") })
+        let shown = nodes.indices.filter { index in
+            let node = nodes[index]
+            return node.isActionable || node.focused || (node.hasName && inputs.contains { $0.hasPrefix(node.path + ".") })
         }
-        return Array(shown.prefix(modelLimit).map(\.forModel))
+        return Array(shown.prefix(modelLimit))
     }
 
     /// How the node is named in prompts and results.
@@ -64,10 +72,15 @@ struct AXNode: Codable, Equatable {
         (#"\d{6,}"#, "<number>"),
     ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
 
-    private static func mask(_ text: String) -> String {
-        let masked = masks.reduce(text) { text, mask in
+    /// Anything read from the screen goes through this on its way to the model.
+    static func hidingPrivate(_ text: String) -> String {
+        masks.reduce(text) { text, mask in
             mask.0.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: mask.1)
         }
+    }
+
+    private static func mask(_ text: String) -> String {
+        let masked = hidingPrivate(text)
         return masked.count > 80 ? String(masked.prefix(80)) + "…" : masked
     }
 }

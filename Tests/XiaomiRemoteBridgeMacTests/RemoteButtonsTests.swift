@@ -28,7 +28,7 @@ struct RemoteButtonsTests {
 
     @Test func holdingTVTogglesTheMicrophoneByDefault() {
         #expect(ButtonBindingLayers.defaults.global[.hold(.tv)] == .preset(.toggleMicrophone))
-        #expect(ButtonBindingLayers.defaults.global[.tap(.tv)] == .preset(.disabled))
+        #expect(ButtonBindingLayers.defaults.global[.tap(.tv)] == .preset(.composeShortcut))
     }
 
     @Test func storedChordDecodesAndMovesToHoldingTV() throws {

@@ -99,13 +99,24 @@ final class ShortcutSession {
 
     /// Answers the open tool call with `results`, then adds what the user said.
     /// Without an open call (the last request failed) only the words are added.
+    /// Results name elements as they are on screen, so they are masked here, the
+    /// one way out for them.
     func recordFeedback(results: String, said: String?, at now: Date) {
-        openCall.map { turns.append(ChatMessage(role: "tool", content: results, toolCallId: $0)) }
+        openCall.map { turns.append(ChatMessage(role: "tool", content: AXNode.hidingPrivate(results), toolCallId: $0)) }
         openCall = nil
         let update = refreshedSnapshot.map { "界面已更新。\n" + Self.describe($0) + "\n\n" } ?? ""
         refreshedSnapshot = nil
         turns.append(ChatMessage(role: "user", content: update + (said ?? "请根据上面的结果修改配方，再调用 save_recipe。")))
         touch(at: now)
+    }
+
+    /// Whether `nodes` show other elements than the model last saw. Paths and
+    /// focus shift on their own and do not count.
+    func isStale(against nodes: [AXNode]) -> Bool {
+        func names(_ nodes: [AXNode]) -> [[String]] {
+            nodes.map { [$0.role, $0.title, $0.description, $0.identifier ?? ""] }
+        }
+        return names(nodes) != names(snapshot)
     }
 
     func refresh(_ nodes: [AXNode], at now: Date) {

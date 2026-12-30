@@ -76,7 +76,8 @@ What sets Vibe Remote apart is that it is built only for Claude, and goes deep o
 - **Keep talking past 60 seconds**: the remote's firmware caps each voice clip at 60 seconds. When it hits the limit an on-screen prompt appears; press the voice button again to keep recording.
 - **Battery in the menu bar**: the menu shows the remote's battery level, in red when it's low.
 - **Hold wheel**: set a key's long press to a cross-shaped wheel, then pick one of five actions with the arrows and OK, so a few keys go further. See the [spec](docs/HOLD_WHEEL.md).
-- **Shortcut from a sentence**: many app actions have no keyboard shortcut. In an app's key layer, say what you want a gesture to do, and Vibe Remote uses a model on local Magpie or any OpenAI-compatible endpoint to write a shortcut from that app's UI structure. It highlights the element it will click and tries it once; if it's wrong, say what's off and it tries again; save it when you're happy. See the [spec](docs/VOICE_SHORTCUTS.md).
+- **Voice operation**: in any app, press TV, hold the voice button and say what you want done. When you let go it works through the steps in that app and checks the screen before it says it's done. Press the voice button to correct it at any time, or Back to stop; it asks before sending, deleting or paying. Things you do often can be saved to a key. Needs Claude Code on this Mac and uses Sonnet by default. See the [spec](docs/VOICE_SHORTCUTS.md).
+- **Shortcut from a sentence**: many app actions have no keyboard shortcut. In an app's key layer, say what you want a gesture to do, and Vibe Remote uses a model on local Claude Code, Magpie or any OpenAI-compatible endpoint to write a shortcut from that app's UI structure. It highlights the element it will click and tries it once; if it's wrong, say what's off and it tries again; save it when you're happy. See the [spec](docs/VOICE_SHORTCUTS.md).
 
 <p align="center">
   <img src="docs/images/home.png" width="80%" alt="Home: connection status, remote battery, mic switch, hold to talk">
@@ -188,7 +189,7 @@ Each single press is useful in Claude Code CLI; what it does there is in parenth
 | Volume + / − | Scroll up / down (hold to keep scrolling) | |
 | Home | `⌘Tab` app switcher; while holding, use Left/Right to choose | |
 | Menu | None | |
-| TV | None | Switch microphone |
+| TV | Voice operation | Switch microphone |
 
 ### When the Claude desktop app is frontmost
 
@@ -223,7 +224,8 @@ After you turn on "Double-press 🎤 to pause the remote" (双击 🎤 暂停遥
 
 - Audio flows from the remote to the audio device you chose, in memory only. Nothing is recorded, written to disk or uploaded.
 - No analytics. Once a day it requests release info from GitHub to check for updates, uploading no data and sending no system information; you can turn this off in Settings. New versions install only after you confirm, and update packages must carry this project's signature.
-- Only when you use "Shortcut from a sentence" does it send the types and titles of actionable elements in the target app's window to the model you chose (local Magpie or the endpoint you entered). It doesn't send document or conversation content, and paths, email addresses and long numbers are replaced. Before the first send for each app, it shows you a sample and asks for consent. The conversation during tuning lives only in memory and is cleared after 30 minutes idle or 2 hours at most.
+- Only when you use voice operation or "Shortcut from a sentence" does it send the types and titles of actionable elements in the target app's window to the model you chose (local Claude Code, Magpie or the endpoint you entered). It doesn't send document or conversation content, and paths, email addresses and long numbers are replaced. Before the first send for each app it asks for consent, and when writing a shortcut it also shows you a sample. The conversation while writing a shortcut lives only in memory and is cleared after 30 minutes idle or 2 hours at most.
+- Claude Code keeps the voice-operation conversation on this Mac and resumes it after a restart. Requests that worked and their steps are kept locally and, if the `ov` command line tool is installed, written to your own OpenViking, without the text you typed. A picture of the window is sent to Claude only when the element list isn't enough and you agree; it is never written to disk.
 - Audio is only transmitted while you hold the voice button.
 
 ## Development

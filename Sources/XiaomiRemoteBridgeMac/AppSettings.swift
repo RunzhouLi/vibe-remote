@@ -70,9 +70,13 @@ final class AppSettings: ObservableObject {
         static let claudeActionsSeeded = "claudeActionsSeeded3"
         static let retiredTapDefaultsCleared = "retiredTapDefaultsCleared"
         static let pageKeysBecameScroll = "pageKeysBecameScroll"
+        static let composeKeySeeded = "composeKeySeeded"
         static let shortcutModel = "shortcutModel"
+        static let claudeCodeBecameDefault = "claudeCodeBecameDefault"
         static let shortcutEndpoint = "shortcutEndpoint"
         static let shortcutConsentApps = "shortcutConsentApps"
+        static let pilotApps = "pilotApps"
+        static let pilotConversation = "pilotConversation"
     }
 
     private let defaults: UserDefaults
@@ -148,6 +152,18 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(shortcutConsentApps.sorted(), forKey: Keys.shortcutConsentApps) }
     }
 
+    /// Apps the user lets the pilot see and operate. Apart from the set above: this
+    /// one also covers acting at once and keeping the conversation.
+    @Published var pilotApps: Set<String> {
+        didSet { defaults.set(pilotApps.sorted(), forKey: Keys.pilotApps) }
+    }
+
+    /// The Claude Code conversation the pilot resumes after a restart.
+    var pilotConversation: String? {
+        get { defaults.string(forKey: Keys.pilotConversation) }
+        set { defaults.set(newValue, forKey: Keys.pilotConversation) }
+    }
+
     @Published private(set) var bindingLayers: ButtonBindingLayers {
         didSet {
             guard let data = try? JSONEncoder().encode(bindingLayers) else { return }
@@ -196,6 +212,7 @@ final class AppSettings: ObservableObject {
         shortcutModel = defaults.string(forKey: Keys.shortcutModel) ?? ""
         shortcutEndpoint = defaults.string(forKey: Keys.shortcutEndpoint) ?? ""
         shortcutConsentApps = Set(defaults.stringArray(forKey: Keys.shortcutConsentApps) ?? [])
+        pilotApps = Set(defaults.stringArray(forKey: Keys.pilotApps) ?? [])
         let legacyLayers = defaults.data(forKey: Keys.legacyButtonBindingLayers)
         bindingLayers = defaults.data(forKey: Keys.keyTriggerLayers)
             .flatMap { try? JSONDecoder().decode(ButtonBindingLayers.self, from: $0) }
@@ -231,6 +248,23 @@ final class AppSettings: ObservableObject {
                 .forEach { bindingLayers.global[$0.key] = $0.value.new }
             defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
             defaults.set(true, forKey: Keys.pageKeysBecameScroll)
+        }
+        // A TV tap that does nothing, its default until now, opens the recorder once.
+        if !defaults.bool(forKey: Keys.composeKeySeeded) {
+            if bindingLayers.global[.tap(.tv)]?.isDisabled ?? true {
+                bindingLayers.global[.tap(.tv)] = .preset(.composeShortcut)
+                defaults.set(try? JSONEncoder().encode(bindingLayers), forKey: Keys.keyTriggerLayers)
+            }
+            defaults.set(true, forKey: Keys.composeKeySeeded)
+        }
+        // Magpie was picked by default before Claude Code was offered. A Claude Code
+        // model or one on the user's own endpoint is left alone.
+        if !defaults.bool(forKey: Keys.claudeCodeBecameDefault) {
+            if shortcutEndpoint.isEmpty, !shortcutModel.hasPrefix(ModelProvider.claudeModelPrefix) {
+                shortcutModel = ModelProvider.defaultModel
+                defaults.set(shortcutModel, forKey: Keys.shortcutModel)
+            }
+            defaults.set(true, forKey: Keys.claudeCodeBecameDefault)
         }
     }
 
