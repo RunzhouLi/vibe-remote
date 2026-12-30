@@ -69,6 +69,7 @@ final class TransientHUD {
         backing: .buffered,
         defer: true
     )
+    private let background = HUDBackground(cornerRadius: 12)
     private let label = NSTextField(labelWithString: "")
     /// Fills the panel behind the label only in the prominent style.
     private let tint = NSView()
@@ -81,12 +82,6 @@ final class TransientHUD {
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        let background = NSVisualEffectView()
-        background.material = .hudWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.masksToBounds = true
         tint.wantsLayer = true
         tint.layer?.backgroundColor = NSColor.systemOrange.cgColor
         tint.autoresizingMask = [.width, .height]
@@ -127,7 +122,7 @@ final class TransientHUD {
         let padding = prominent ? NSSize(width: 48, height: 28) : NSSize(width: 20, height: 12)
         label.setFrameOrigin(NSPoint(x: padding.width, y: padding.height))
         tint.isHidden = !prominent
-        panel.contentView?.layer?.cornerRadius = prominent ? 24 : 12
+        background.cornerRadius = prominent ? 24 : 12
         let size = NSSize(width: label.frame.width + padding.width * 2, height: label.frame.height + padding.height * 2)
         let frame = screen.visibleFrame
         panel.setFrame(

@@ -74,6 +74,12 @@ for window_root in "$UI_DIR/Onboarding/SetupView.swift" "$UI_DIR/Main/MainView.s
 done
 print "PASS UI performs no synchronous remote-image decoding from view bodies"
 
+if rg -l 'NSVisualEffectView\(' "$ROOT/Sources/XiaomiRemoteBridgeMac" | rg -v '/WindowBackdrop\.swift$'; then
+  print -u2 "FAIL floating panels must use HUDBackground; rounding a glass view's layer leaves square corners in its shadow"
+  exit 1
+fi
+print "PASS floating panels share one rounded glass background"
+
 BLUETOOTH_SOURCE="$ROOT/Sources/XiaomiRemoteBridgeMac/XiaomiBluetoothBridge.swift"
 for required_model_gate in \
   'modelConfirmation.isConfirmed' \

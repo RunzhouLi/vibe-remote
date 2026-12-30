@@ -20,12 +20,7 @@ final class WheelOverlay {
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        let background = NSVisualEffectView()
-        background.material = .hudWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 24
-        background.layer?.masksToBounds = true
+        let background = HUDBackground(cornerRadius: 24)
         background.addSubview(host)
         panel.contentView = background
     }
